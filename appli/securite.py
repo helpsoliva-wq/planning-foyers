@@ -19,14 +19,23 @@ DUREE_CODE = dt.timedelta(minutes=10)
 
 def empreinte(mot_de_passe: str) -> str:
     sel = secrets.token_bytes(16)
-    h = hashlib.scrypt(mot_de_passe.encode(), salt=sel, n=2 ** 14, r=8, p=1, dklen=32)
-    return f"scrypt${sel.hex()}${h.hex()}"
+    if hasattr(hashlib, "scrypt"):
+        h = hashlib.scrypt(mot_de_passe.encode(), salt=sel, n=2 ** 14, r=8, p=1, dklen=32)
+        return f"scrypt${sel.hex()}${h.hex()}"
+    # Python de macOS (LibreSSL) : pas de scrypt, on prend PBKDF2-SHA256.
+    h = hashlib.pbkdf2_hmac("sha256", mot_de_passe.encode(), sel, 600_000, dklen=32)
+    return f"pbkdf2${sel.hex()}${h.hex()}"
 
 
 def verifier_mot_de_passe(mot_de_passe: str, stocke: str) -> bool:
     try:
-        _, sel, h = stocke.split("$")
-        calc = hashlib.scrypt(mot_de_passe.encode(), salt=bytes.fromhex(sel), n=2 ** 14, r=8, p=1, dklen=32)
+        algo, sel, h = stocke.split("$")
+        if algo == "pbkdf2":
+            calc = hashlib.pbkdf2_hmac("sha256", mot_de_passe.encode(), bytes.fromhex(sel), 600_000, dklen=32)
+        elif hasattr(hashlib, "scrypt"):
+            calc = hashlib.scrypt(mot_de_passe.encode(), salt=bytes.fromhex(sel), n=2 ** 14, r=8, p=1, dklen=32)
+        else:
+            return False
         return hmac.compare_digest(calc.hex(), h)
     except ValueError:
         return False
