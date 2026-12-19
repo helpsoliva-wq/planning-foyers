@@ -50,7 +50,7 @@ def probleme():
         personnes.append({
             "id": i, "statut": "remplacant", "postes": ps,
             "heures": {"max": voulu, "cible": voulu},
-            "semaine_max": 50 * H, "quota_annee_reste": 1860 * H - 150 * H,
+            "semaine_max": 50 * H, "semaine_mode": "alerte", "quota_annee_reste": 1860 * H - 150 * H,
             "max_affilee": 4, "max_longs_affilee": 3, "weekends": {"max": 2},
         })
     personnes[10]["bloc_repos"] = {"jours": 4, "repos": 2}

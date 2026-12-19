@@ -11,6 +11,7 @@ Dépôt privé. **Aucune vraie donnée ici** : les essais utilisent des maisons 
 | `planning_foyers/moteur.py` | Le moteur (Google OR-Tools, CP-SAT). `creer` fait un mois complet, `reparer` propose 3 réparations après une modification. |
 | `planning_foyers/controle.py` | Le contrôle indépendant. Il relit un planning et vérifie chaque règle et chaque compteur, sans passer par le moteur. |
 | `planning_foyers/pourquoi.py` | Le « pourquoi » d'une case à remplacer : qui était bloqué, et par quelle règle. |
+| `planning_foyers/rythme.py` | Le rythme d'un remplaçant sur l'année : le plafond du mois pour arriver au 31 décembre dans son quota. |
 | `docs/FORMAT.md` | Ce que le moteur reçoit et ce qu'il rend. Seulement des numéros et des minutes. |
 | `exemples/tilleuls.py` | La Maison des Tilleuls, inventée : 12 personnes, 4 postes dont une veille de nuit. |
 | `tests/` | Les essais automatiques. |

@@ -33,7 +33,7 @@ def controler(pb: dict, plan: dict) -> dict:
     def faute(code, detail, personne=None, jour=None, impose=False):
         (alertes if impose else fautes).append(
             {"code": code, "personne": personne, "jour": jour, "detail": detail,
-             **({"impose": True} if impose else {})})
+             **({"impose": True} if impose and not detail.endswith("sur l'année") else {})})
 
     an, mo = pb["annee"], pb["mois"]
     nd = calendar.monthrange(an, mo)[1]
@@ -293,9 +293,18 @@ def controler(pb: dict, plan: dict) -> dict:
             mesures["hors_fenetre"] += max(0, lo - minutes) + max(0, minutes - hi)
         if h.get("cible") is not None:
             mesures["ecart_cible"] += abs(minutes - h["cible"])
+        if q.get("plafond_rythme") is not None and minutes > q["plafond_rythme"]:
+            faute("M3_RYTHME", f"{minutes} min prévues, plafond du mois pour tenir le quota de l'année : "
+                               f"{q['plafond_rythme']}", n)
         smax = q.get("semaine_max")
         if smax is not None:
-            if q.get("semaine_mode", "strict") == "moyenne2":
+            mode = q.get("semaine_mode", "strict")
+            if mode == "alerte":                      # permis, mais on prévient
+                for w, v in min_sem.items():
+                    if v > smax:
+                        faute("M3_SEMAINE", f"{v} min dans la semaine (repère {smax}) : permis, à surveiller sur l'année",
+                              n, max(7 * w - wd1 + 1, 1), impose=True)
+            elif mode == "moyenne2":
                 for w in range(premiere_sem, derniere_sem):
                     if min_sem[w] + min_sem[w + 1] > 2 * smax:
                         faute("M3_SEMAINE", f"{min_sem[w] + min_sem[w + 1]} min sur 2 semaines (maximum {2 * smax})",

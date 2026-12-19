@@ -54,7 +54,8 @@ Un besoin dit combien de personnes il faut sur un poste (ou sur un groupe de pos
 | `requis` | présence requise : `{"jour", "postes"}` |
 | `deja_compte` | minutes déjà comptées ce mois (vacances, absences : les heures d'un absent comptent comme faites) |
 | `heures` | `max`, `min` (obligatoires), `fenetre` [de, à] et `cible` (souhaitées) |
-| `semaine_max`, `semaine_mode` | plafond de la semaine ; `strict` (chaque semaine) ou `moyenne2` (moyenne sur 2 semaines) |
+| `semaine_max`, `semaine_mode` | repère de la semaine (50 h) ; `alerte` : permis avec un avertissement ; `strict` : jamais dépassé ; `moyenne2` : moyenne sur 2 semaines |
+| `plafond_rythme` | plafond du mois pour finir l'année dans le quota (calculé par `rythme.py`) |
 | `quota_annee_reste` | minutes qui restent sur le quota de l'année (remplaçant) |
 | `max_affilee`, `max_longs_affilee` | jours d'affilée, longues journées d'affilée |
 | `bloc_repos` | `{"jours": 3, "repos": 2}` : après 3 jours, 2 jours de repos |

@@ -441,7 +441,7 @@ class Modele:
             mn = q.get("deja_compte", 0) + sum(e["compte"] * l for d in range(1, nd + 1) for e, l in self.choix(n, d))
             self.minutes[n] = mn
             h = q.get("heures", {})
-            maxi = [v for v in (h.get("max"), q.get("quota_annee_reste")) if v is not None]
+            maxi = [v for v in (h.get("max"), q.get("quota_annee_reste"), q.get("plafond_rythme")) if v is not None]
             if maxi:
                 self.add(mn <= min(maxi), "HEURES")
             if h.get("min") is not None:
@@ -467,7 +467,9 @@ class Modele:
                 for w in range(self.sem(1), self.sem(nd) + 1):
                     lundi = 7 * w - self.wd1 + 1
                     tot[w] = sum(e["compte"] * l for d in range(lundi, lundi + 7) for e, l in self.choix(n, d))
-                if q.get("semaine_mode", "strict") == "moyenne2":
+                if q.get("semaine_mode", "strict") == "alerte":
+                    pass                                # permis : le contrôle prévient, le moteur ne bloque pas
+                elif q.get("semaine_mode", "strict") == "moyenne2":
                     for w in range(self.sem(1), self.sem(nd)):
                         if not self.const(tot[w] + tot[w + 1]):
                             self.add(tot[w] + tot[w + 1] <= 2 * smax, "SEMAINE")
