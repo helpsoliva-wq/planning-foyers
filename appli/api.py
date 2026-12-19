@@ -11,7 +11,7 @@ import copy
 import datetime as dt
 import os
 import re
-from typing import Any
+from typing import Any, Optional
 
 from fastapi import Body, Cookie, Depends, FastAPI, HTTPException, Response
 from fastapi.responses import FileResponse, JSONResponse
@@ -51,7 +51,7 @@ def db():
         yield s
 
 
-def utilisateur(pf_session: str | None = Cookie(default=None), s: Session = Depends(db)) -> Utilisateur:
+def utilisateur(pf_session: Optional[str] = Cookie(default=None), s: Session = Depends(db)) -> Utilisateur:
     if not pf_session:
         raise HTTPException(401, "Connectez-vous.")
     c = s.scalar(select(Connexion).where(Connexion.jeton == pf_session))
@@ -119,7 +119,7 @@ def connexion(reponse: Response, d: dict = Body(...), s: Session = Depends(db)):
 
 
 @app.post("/api/connexion/code")
-def connexion_code(reponse: Response, d: dict = Body(...), pf_session: str | None = Cookie(default=None),
+def connexion_code(reponse: Response, d: dict = Body(...), pf_session: Optional[str] = Cookie(default=None),
                    s: Session = Depends(db)):
     c = s.scalar(select(Connexion).where(Connexion.jeton == (pf_session or "")))
     if not c or c.confirmee or c.expire_le < maintenant() or c.essais >= 5:
@@ -135,7 +135,7 @@ def connexion_code(reponse: Response, d: dict = Body(...), pf_session: str | Non
 
 
 @app.post("/api/deconnexion")
-def deconnexion(reponse: Response, pf_session: str | None = Cookie(default=None), s: Session = Depends(db)):
+def deconnexion(reponse: Response, pf_session: Optional[str] = Cookie(default=None), s: Session = Depends(db)):
     c = s.scalar(select(Connexion).where(Connexion.jeton == (pf_session or "")))
     if c:
         s.delete(c)
@@ -568,7 +568,7 @@ def appliquer(mid: int, an: int, mo: int, d: dict = Body(...), u: Utilisateur = 
 
 
 @app.get("/api/maisons/{mid}/mois/{an}/{mo}/pourquoi")
-def pourquoi(mid: int, an: int, mo: int, jour: int, personne: int | None = None, poste: int | None = None,
+def pourquoi(mid: int, an: int, mo: int, jour: int, personne: Optional[int] = None, poste: Optional[int] = None,
              u: Utilisateur = Depends(utilisateur), s: Session = Depends(db)):
     m = maison_de(s, u, mid)
     return service.pourquoi(s, m, mois_de(s, m, an, mo), jour, personne, poste)

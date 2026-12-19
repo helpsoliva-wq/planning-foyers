@@ -5,15 +5,19 @@ Le moteur est une calculatrice dans une autre pièce : il ne reçoit que des num
 
 ## Lancer sur son ordinateur
 
-```
-pip install -r requirements.txt
-cd web && npm install && npm run build && cd ..
-python -m exemples.demo_appli          # facultatif : la Maison des Tilleuls, inventée (demo@exemple.ch / demonstration)
-uvicorn appli.api:app --port 8000
-```
-Puis ouvrir http://localhost:8000. La base est un fichier `donnees/planning.db` (jamais envoyé sur GitHub).
+Sur un Mac : double-clic sur `lancer.command` (ou `./lancer.command` dans le Terminal). Il prépare tout la première fois,
+crée la Maison des Tilleuls (inventée : demo@exemple.ch / demonstration), lance l'appli et ouvre http://localhost:8000.
+Il suffit de Python 3.9 ou plus récent ; les écrans sont déjà fabriqués dans `web/dist`.
 
-Pour travailler sur les pages : `cd web && npm run dev` (http://localhost:5173, les appels `/api` vont au serveur du port 8000).
+À la main :
+```
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+.venv/bin/python -m exemples.demo_appli
+.venv/bin/python -m uvicorn appli.api:app --port 8000
+```
+La base est un fichier `donnees/planning.db` (jamais envoyé sur GitHub).
+
+Pour travailler sur les pages (il faut Node) : `cd web && npm install && npm run dev`, puis `npm run build` avant d'envoyer (http://localhost:5173, les appels `/api` vont au serveur du port 8000).
 
 ## Comment c'est rangé
 

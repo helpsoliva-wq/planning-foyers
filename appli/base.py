@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import datetime as dt
 from pathlib import Path
+from typing import Optional
 
 from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, create_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship, sessionmaker
@@ -52,7 +53,7 @@ class Maison(Base):
     nom: Mapped[str] = mapped_column(String(200))
     canton: Mapped[str] = mapped_column(String(2), default="VD")
     semaine_minutes: Mapped[int] = mapped_column(Integer, default=2490)        # 41,5 h pour un 100 %
-    jour_employeur: Mapped[str | None] = mapped_column(String(10), nullable=True)  # AAAA-MM-JJ
+    jour_employeur: Mapped[Optional[str]] = mapped_column(String(10), nullable=True)  # AAAA-MM-JJ
     premier_mois: Mapped[str] = mapped_column(String(7), default="")            # AAAA-MM
     espace_equipe: Mapped[bool] = mapped_column(Boolean, default=False)
     questionnaire_etape: Mapped[int] = mapped_column(Integer, default=1)        # 5 = terminé
@@ -89,7 +90,7 @@ class Poste(Base):
     pause: Mapped[int] = mapped_column(Integer, default=0)
     type: Mapped[str] = mapped_column(String(20), default="accompagnement")   # accompagnement | court | nuit
     besoin: Mapped[list] = mapped_column(JSON, default=lambda: [1] * 7)       # lundi … dimanche
-    besoin_ferie: Mapped[int | None] = mapped_column(Integer, nullable=True)  # vide = comme le jour de la semaine
+    besoin_ferie: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)  # vide = comme le jour de la semaine
     interim: Mapped[str] = mapped_column(String(20), default="permis")        # permis | jamais | vide_permis
     couleur: Mapped[str] = mapped_column(String(10), default="")
     actif: Mapped[bool] = mapped_column(Boolean, default=True)
@@ -115,7 +116,7 @@ class Personne(Base):
     solde: Mapped[int] = mapped_column(Integer, default=0)                    # solde tipee (minutes, + = heures sup)
     heures_annee: Mapped[int] = mapped_column(Integer, default=0)             # remplaçant : faites depuis le 1er janvier
     heures_annee_au: Mapped[str] = mapped_column(String(7), default="")       # mois jusqu'où heures_annee compte (AAAA-MM)
-    fin_contrat: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    fin_contrat: Mapped[Optional[str]] = mapped_column(String(10), nullable=True)
     jours_impossibles: Mapped[list] = mapped_column(JSON, default=list)       # 0 = lundi
     preferences: Mapped[dict] = mapped_column(JSON, default=dict)             # menu de l'étage 3
     remarques: Mapped[str] = mapped_column(Text, default="")                  # JAMAIS envoyées au calcul
@@ -134,18 +135,18 @@ class Mois(Base):
     maison_id: Mapped[int] = mapped_column(ForeignKey("maisons.id", ondelete="CASCADE"), index=True)
     annee: Mapped[int] = mapped_column(Integer)
     mois: Mapped[int] = mapped_column(Integer)
-    a_faire_100: Mapped[int | None] = mapped_column(Integer, nullable=True)   # « À faire » tipee pour un 100 %
+    a_faire_100: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)   # « À faire » tipee pour un 100 %
     # saisies[personne_id] = {"solde", "heures_annee", "vacances": [jours], "absences": [jours],
     #                         "requis": [{"jour", "postes"}], "souhaits_libres": [jours]}
     saisies: Mapped[dict] = mapped_column(JSON, default=dict)
     exceptions: Mapped[list] = mapped_column(JSON, default=list)              # [{"poste", "jour", "nombre"}]
     # plan : cases en identifiants de la base ; {"cases": [{"jour", "poste", "personne", "debut"?, "fin"?, "compte"?}],
     #                                            "manques": [{"jour", "poste", "nombre"}]}
-    plan: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    plan: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
     verrous: Mapped[list] = mapped_column(JSON, default=list)                 # [{"personne", "jour"}]
     infos: Mapped[dict] = mapped_column(JSON, default=dict)                   # durée, niveaux, origine…
     etat: Mapped[str] = mapped_column(String(20), default="brouillon")        # brouillon | valide
-    valide_le: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+    valide_le: Mapped[Optional[dt.datetime]] = mapped_column(DateTime, nullable=True)
     maison: Mapped[Maison] = relationship(back_populates="mois")
 
 
@@ -166,11 +167,11 @@ class Travail(Base):
     __tablename__ = "travaux"
     id: Mapped[int] = mapped_column(primary_key=True)
     maison_id: Mapped[int] = mapped_column(ForeignKey("maisons.id", ondelete="CASCADE"), index=True)
-    mois_id: Mapped[int | None] = mapped_column(ForeignKey("mois.id", ondelete="CASCADE"), nullable=True)
+    mois_id: Mapped[Optional[int]] = mapped_column(ForeignKey("mois.id", ondelete="CASCADE"), nullable=True)
     genre: Mapped[str] = mapped_column(String(30))
     etat: Mapped[str] = mapped_column(String(20), default="en_cours")         # en_cours | fini | erreur
     duree_prevue: Mapped[int] = mapped_column(Integer, default=60)
-    resultat: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    resultat: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
     erreur: Mapped[str] = mapped_column(Text, default="")
     cree_le: Mapped[dt.datetime] = mapped_column(DateTime, default=maintenant)
 
@@ -179,7 +180,7 @@ _moteur = None
 _fabrique = None
 
 
-def initialiser(url: str | None = None):
+def initialiser(url: Optional[str] = None):
     """Crée (si besoin) la base et rend la fabrique de sessions."""
     global _moteur, _fabrique
     url = url or config.BASE_URL
