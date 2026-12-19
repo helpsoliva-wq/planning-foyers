@@ -36,7 +36,7 @@ class Modele:
         self.wd1 = calendar.weekday(pb["annee"], pb["mois"], 1)
         self.feries = set(pb.get("feries", []))
         self.loi = {**LOI_DEFAUT, **pb.get("loi", {})}
-        self.postes = {p["id"]: p for p in pb["postes"]}
+        self.postes = {p["id"]: {**p, "long": bool(p.get("long", False))} for p in pb["postes"]}
         self.pers = {q["id"]: q for q in pb["personnes"]}
         self.besoins = {b["id"]: b for b in pb.get("besoins", [])}
         self.maison = pb.get("maison", {})
@@ -591,7 +591,8 @@ def _expr(termes):
     return sum(p * e for p, e in termes)
 
 
-def creer(pb: dict, temps: float = 60.0, coeurs: int = 4, depart: dict | None = None) -> dict:
+def creer(pb: dict, temps: float = 60.0, coeurs: int = 4, depart: dict | None = None,
+          ebauche: float = 0.35) -> dict:
     """Cherche le meilleur planning du mois, niveau de priorité par niveau de priorité."""
     t0 = time.time()
     mo = Modele(pb)
@@ -604,6 +605,17 @@ def creer(pb: dict, temps: float = 60.0, coeurs: int = 4, depart: dict | None = 
     total = sum(parts.get(k, 1.0) for k in actifs) or 1.0
     plan, niveaux, statut = None, [], "SANS_OBJECTIF"
     reste_parts = total
+    if len(actifs) > 2 and ebauche > 0:
+        # Ébauche : un premier planning équilibré sur toutes les lignes à la fois. Il sert seulement de
+        # point de départ ; l'ordre strict des priorités est appliqué ensuite, ligne par ligne.
+        poids = {"jamais_interim": 10 ** 7, "interim": 10 ** 5, "interim_reparti": 10 ** 3, "heures": 1,
+                 "weekends": 600, "repos_isoles": 100, "variete": 30, "preferences": 20}
+        mo.m.minimize(sum(poids[k] * _expr(mo.niveaux[k]) for k in actifs))
+        s = _solveur(temps * ebauche, coeurs)
+        if s.solve(mo.m) in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+            plan = mo.lire(s)
+            statut = "OK"
+            mo.indices(plan)
     for k in actifs or [None]:
         restant = temps - (time.time() - t0)
         part = parts.get(k, 1.0)
@@ -625,7 +637,8 @@ def creer(pb: dict, temps: float = 60.0, coeurs: int = 4, depart: dict | None = 
         statut = "OK"
         if k:
             val = int(round(s.objective_value))
-            niveaux.append({"niveau": k, "valeur": val, "optimal": st == cp_model.OPTIMAL,
+            positif = all(p >= 0 for p, _ in mo.niveaux[k])
+            niveaux.append({"niveau": k, "valeur": val, "optimal": st == cp_model.OPTIMAL or (positif and val == 0),
                             "borne": int(round(s.best_objective_bound))})
             mo.m.add(_expr(mo.niveaux[k]) <= val)
             mo.indices(plan)
@@ -655,6 +668,25 @@ def admet(pb: dict, plan: dict, coeurs: int = 4) -> bool:
         for p, v in vs.items():
             mo.m.add(v == (1 if vus.get(cle) == p else 0))
     return _solveur(10, coeurs).solve(mo.m) in (cp_model.OPTIMAL, cp_model.FEASIBLE)
+
+
+def evaluer(pb: dict, plan: dict, coeurs: int = 4) -> dict | None:
+    """Note un planning existant ligne par ligne (les mêmes lignes que les priorités). None s'il est refusé."""
+    mo = Modele(pb)
+    pris = {(c["personne"], c["jour"]): c["poste"] for c in plan["cases"]}
+    for cle, vs in mo.x.items():
+        for p, v in vs.items():
+            mo.m.add(v == (1 if pris.get(cle) == p else 0))
+    notes = {}
+    for k, termes in mo.niveaux.items():
+        if not termes:
+            continue
+        mo.m.minimize(_expr(termes))
+        s_ = _solveur(10, coeurs)
+        if s_.solve(mo.m) not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+            return None
+        notes[k] = int(round(s_.objective_value))
+    return notes
 
 
 def diagnostiquer(pb: dict, coeurs: int = 4, temps: float = 5.0) -> list[str]:
