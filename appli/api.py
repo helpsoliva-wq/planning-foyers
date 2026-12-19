@@ -1,0 +1,663 @@
+# -*- coding: utf-8 -*-
+"""
+Le serveur de l'appli : les pages web et les routes /api.
+
+Lancer en local : uvicorn appli.api:app --port 8000   (puis ouvrir http://localhost:8000)
+"""
+from __future__ import annotations
+
+import calendar
+import copy
+import datetime as dt
+import os
+import re
+from typing import Any
+
+from fastapi import Body, Cookie, Depends, FastAPI, HTTPException, Response
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from . import config, service, travaux
+from .anonymat import FuiteDeNom
+from .base import Acces, Connexion, Historique, Maison, Mois, Personne, Poste, Travail, Utilisateur, maintenant, session
+from .feries import feries_vaud
+from .phrases import MOIS
+from .securite import (DUREE_CODE, DUREE_SESSION, code, empreinte, empreinte_code, envoyer_code, jeton,
+                       verifier_mot_de_passe)
+from .traduction import PRIORITES_DEFAUT, REGLAGES_DEFAUT, a_faire_calcule, reglages, valeur_jour
+
+app = FastAPI(title="Planning des foyers", docs_url=None, redoc_url=None, openapi_url=None)
+INSCRIPTION_OUVERTE = os.environ.get("PF_INSCRIPTION_OUVERTE", "1") == "1"
+COULEURS = ["#2563eb", "#059669", "#d97706", "#7c3aed", "#db2777", "#0891b2", "#65a30d", "#dc2626",
+            "#4f46e5", "#0d9488", "#ca8a04", "#9333ea"]
+
+
+@app.exception_handler(service.ErreurMetier)
+def _erreur_metier(_, e: service.ErreurMetier):
+    return JSONResponse({"detail": str(e)}, status_code=400)
+
+
+@app.exception_handler(FuiteDeNom)
+def _fuite(_, e: FuiteDeNom):
+    return JSONResponse({"detail": "Envoi au calcul bloqué : le message contenait autre chose que des numéros."},
+                        status_code=500)
+
+
+# ---------------------------------------------------------------------------------------- sessions
+def db():
+    with session() as s:
+        yield s
+
+
+def utilisateur(pf_session: str | None = Cookie(default=None), s: Session = Depends(db)) -> Utilisateur:
+    if not pf_session:
+        raise HTTPException(401, "Connectez-vous.")
+    c = s.scalar(select(Connexion).where(Connexion.jeton == pf_session))
+    if not c or not c.confirmee or c.expire_le < maintenant():
+        raise HTTPException(401, "Connectez-vous.")
+    u = s.get(Utilisateur, c.utilisateur_id)
+    if not u:
+        raise HTTPException(401, "Connectez-vous.")
+    return u
+
+
+def maison_de(s: Session, u: Utilisateur, maison_id: int) -> Maison:
+    a = s.scalar(select(Acces).where(Acces.utilisateur_id == u.id, Acces.maison_id == maison_id))
+    if not a:
+        raise HTTPException(404, "Maison introuvable.")
+    return s.get(Maison, maison_id)
+
+
+def _cookie(reponse: Response, valeur: str, duree: dt.timedelta):
+    reponse.set_cookie("pf_session", valeur, max_age=int(duree.total_seconds()), httponly=True,
+                       samesite="strict", secure=config.COOKIE_SECURISE)
+
+
+def _ouvrir(s: Session, u: Utilisateur, reponse: Response) -> dict:
+    j = jeton()
+    if config.CODE_PAR_EMAIL:
+        c = code()
+        s.add(Connexion(utilisateur_id=u.id, jeton=j, code=empreinte_code(c), confirmee=False,
+                        expire_le=maintenant() + DUREE_CODE))
+        s.commit()
+        envoyer_code(u.email, c)
+        _cookie(reponse, j, DUREE_CODE)
+        return {"code_requis": True}
+    s.add(Connexion(utilisateur_id=u.id, jeton=j, confirmee=True, expire_le=maintenant() + DUREE_SESSION))
+    s.commit()
+    _cookie(reponse, j, DUREE_SESSION)
+    return {"code_requis": False}
+
+
+@app.post("/api/compte")
+def creer_compte(reponse: Response, d: dict = Body(...), s: Session = Depends(db)):
+    if not INSCRIPTION_OUVERTE:
+        raise HTTPException(403, "Les comptes sont ouverts par l'administrateur.")
+    email = (d.get("email") or "").strip().lower()
+    mdp = d.get("mot_de_passe") or ""
+    if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", email):
+        raise service.ErreurMetier("Cette adresse e-mail n'est pas valable.")
+    if len(mdp) < 10:
+        raise service.ErreurMetier("Le mot de passe doit avoir au moins 10 caractères.")
+    if s.scalar(select(Utilisateur).where(Utilisateur.email == email)):
+        raise service.ErreurMetier("Un compte existe déjà avec cette adresse.")
+    premier = s.scalar(select(Utilisateur).limit(1)) is None
+    u = Utilisateur(email=email, nom=(d.get("nom") or "").strip(), mot_de_passe=empreinte(mdp), administrateur=premier)
+    s.add(u)
+    s.commit()
+    return _ouvrir(s, u, reponse)
+
+
+@app.post("/api/connexion")
+def connexion(reponse: Response, d: dict = Body(...), s: Session = Depends(db)):
+    u = s.scalar(select(Utilisateur).where(Utilisateur.email == (d.get("email") or "").strip().lower()))
+    if not u or not verifier_mot_de_passe(d.get("mot_de_passe") or "", u.mot_de_passe):
+        raise service.ErreurMetier("Adresse ou mot de passe incorrect.")
+    return _ouvrir(s, u, reponse)
+
+
+@app.post("/api/connexion/code")
+def connexion_code(reponse: Response, d: dict = Body(...), pf_session: str | None = Cookie(default=None),
+                   s: Session = Depends(db)):
+    c = s.scalar(select(Connexion).where(Connexion.jeton == (pf_session or "")))
+    if not c or c.confirmee or c.expire_le < maintenant() or c.essais >= 5:
+        raise service.ErreurMetier("Ce code a expiré. Reconnectez-vous.")
+    c.essais += 1
+    if empreinte_code((d.get("code") or "").strip()) != c.code:
+        s.commit()
+        raise service.ErreurMetier("Code incorrect.")
+    c.confirmee, c.code, c.expire_le = True, "", maintenant() + DUREE_SESSION
+    s.commit()
+    _cookie(reponse, c.jeton, DUREE_SESSION)
+    return {"ok": True}
+
+
+@app.post("/api/deconnexion")
+def deconnexion(reponse: Response, pf_session: str | None = Cookie(default=None), s: Session = Depends(db)):
+    c = s.scalar(select(Connexion).where(Connexion.jeton == (pf_session or "")))
+    if c:
+        s.delete(c)
+        s.commit()
+    reponse.delete_cookie("pf_session")
+    return {"ok": True}
+
+
+@app.get("/api/moi")
+def moi(u: Utilisateur = Depends(utilisateur), s: Session = Depends(db)):
+    maisons = [{"id": a.maison.id, "nom": a.maison.nom, "questionnaire_etape": a.maison.questionnaire_etape}
+               for a in s.scalars(select(Acces).where(Acces.utilisateur_id == u.id)).all()]
+    return {"email": u.email, "nom": u.nom, "maisons": maisons, "inscription_ouverte": INSCRIPTION_OUVERTE}
+
+
+# ---------------------------------------------------------------------------------------- maison
+def vue_maison(m: Maison) -> dict:
+    an = int(m.premier_mois[:4]) if m.premier_mois else dt.date.today().year
+    je = None
+    try:
+        je = dt.date.fromisoformat(m.jour_employeur) if m.jour_employeur else None
+    except ValueError:
+        pass
+    fer = []
+    for y in (an, an + 1):
+        fer += [{"date": d.isoformat(), "nom": n} for d, n in feries_vaud(y, je).items()]
+    return {
+        "id": m.id, "nom": m.nom, "canton": m.canton, "semaine_minutes": m.semaine_minutes,
+        "valeur_jour": valeur_jour(m), "jour_employeur": m.jour_employeur, "premier_mois": m.premier_mois,
+        "espace_equipe": m.espace_equipe, "questionnaire_etape": m.questionnaire_etape,
+        "reglages": reglages(m), "reglages_defaut": REGLAGES_DEFAUT,
+        "priorites": m.priorites or PRIORITES_DEFAUT, "feries": fer,
+        "postes": [vue_poste(p) for p in m.postes if p.actif],
+        "personnes": [vue_personne(p) for p in m.personnes if p.actif],
+    }
+
+
+def vue_poste(p: Poste) -> dict:
+    return {"id": p.id, "symbole": p.symbole, "description": p.description, "debut": p.debut, "fin": p.fin,
+            "pause": p.pause, "compte": p.compte, "type": p.type, "besoin": p.besoin, "besoin_ferie": p.besoin_ferie,
+            "interim": p.interim, "couleur": p.couleur}
+
+
+def vue_personne(p: Personne) -> dict:
+    return {"id": p.id, "prenom": p.prenom, "nom": p.nom, "statut": p.statut, "taux": p.taux,
+            "volume_mois": p.volume_mois, "postes": p.postes, "referent": p.referent, "solde": p.solde,
+            "heures_annee": p.heures_annee, "heures_annee_au": p.heures_annee_au, "fin_contrat": p.fin_contrat,
+            "jours_impossibles": p.jours_impossibles, "preferences": p.preferences, "remarques": p.remarques}
+
+
+@app.post("/api/maisons")
+def creer_maison(d: dict = Body(...), u: Utilisateur = Depends(utilisateur), s: Session = Depends(db)):
+    nom = (d.get("nom") or "").strip()
+    if not nom:
+        raise service.ErreurMetier("Donnez un nom à la maison.")
+    aujourd_hui = dt.date.today()
+    an, mo = (aujourd_hui.year, aujourd_hui.month + 1) if aujourd_hui.month < 12 else (aujourd_hui.year + 1, 1)
+    m = Maison(nom=nom, premier_mois=f"{an}-{mo:02d}", reglages={}, priorites=list(PRIORITES_DEFAUT),
+               jour_employeur=None)
+    s.add(m)
+    s.flush()
+    s.add(Acces(utilisateur_id=u.id, maison_id=m.id, role="planifie"))
+    s.commit()
+    return vue_maison(m)
+
+
+@app.get("/api/maisons/{mid}")
+def lire_maison(mid: int, u: Utilisateur = Depends(utilisateur), s: Session = Depends(db)):
+    return vue_maison(maison_de(s, u, mid))
+
+
+@app.put("/api/maisons/{mid}")
+def changer_maison(mid: int, d: dict = Body(...), u: Utilisateur = Depends(utilisateur), s: Session = Depends(db)):
+    m = maison_de(s, u, mid)
+    for k in ("nom", "semaine_minutes", "jour_employeur", "premier_mois", "espace_equipe", "questionnaire_etape"):
+        if k in d:
+            setattr(m, k, d[k])
+    if "reglages" in d:
+        r = {k: v for k, v in d["reglages"].items() if k in REGLAGES_DEFAUT}
+        m.reglages = {**(m.reglages or {}), **r}
+    if "priorites" in d:
+        if sorted(d["priorites"]) != sorted(PRIORITES_DEFAUT):
+            raise service.ErreurMetier("Ordre des priorités incomplet.")
+        m.priorites = d["priorites"]
+    s.commit()
+    return vue_maison(m)
+
+
+def _entier(v, defaut=0) -> int:
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return defaut
+
+
+@app.put("/api/maisons/{mid}/postes")
+def changer_postes(mid: int, d: list[dict] = Body(...), u: Utilisateur = Depends(utilisateur), s: Session = Depends(db)):
+    m = maison_de(s, u, mid)
+    existants = {p.id: p for p in m.postes}
+    gardes = set()
+    symboles = set()
+    for i, x in enumerate(d):
+        sym = (x.get("symbole") or "").strip()
+        if not sym:
+            raise service.ErreurMetier(f"Le poste n° {i + 1} n'a pas de symbole.")
+        if sym.lower() in symboles:
+            raise service.ErreurMetier(f"Le symbole « {sym} » est utilisé deux fois.")
+        symboles.add(sym.lower())
+        debut, fin = _entier(x.get("debut")), _entier(x.get("fin"))
+        if fin <= debut:
+            fin += 1440                       # finit le lendemain
+        besoin = [max(0, _entier(v)) for v in (x.get("besoin") or [1] * 7)][:7]
+        if len(besoin) < 7:
+            besoin += [0] * (7 - len(besoin))
+        p = existants.get(x.get("id")) or Poste(maison_id=m.id)
+        p.ordre, p.symbole, p.description = i, sym, (x.get("description") or "").strip()
+        p.debut, p.fin, p.pause = debut, fin, max(0, _entier(x.get("pause")))
+        if p.fin - p.debut - p.pause <= 0:
+            raise service.ErreurMetier(f"Le poste {sym} ne compte aucune heure : vérifiez l'horaire et la pause.")
+        p.type = x.get("type") if x.get("type") in ("accompagnement", "court", "nuit") else "accompagnement"
+        p.besoin = besoin
+        p.besoin_ferie = None if x.get("besoin_ferie") in (None, "") else max(0, _entier(x.get("besoin_ferie")))
+        p.interim = x.get("interim") if x.get("interim") in ("permis", "jamais", "vide_permis") else "permis"
+        p.couleur = x.get("couleur") or COULEURS[i % len(COULEURS)]
+        p.actif = True
+        if p.id is None:
+            s.add(p)
+            s.flush()
+        gardes.add(p.id)
+    for pid, p in existants.items():
+        if pid not in gardes:
+            p.actif = False
+    s.commit()
+    s.refresh(m)
+    return vue_maison(m)
+
+
+@app.put("/api/maisons/{mid}/personnes")
+def changer_personnes(mid: int, d: list[dict] = Body(...), u: Utilisateur = Depends(utilisateur), s: Session = Depends(db)):
+    m = maison_de(s, u, mid)
+    existants = {p.id: p for p in m.personnes}
+    postes_ok = {p.id for p in m.postes if p.actif}
+    gardes = set()
+    for i, x in enumerate(d):
+        prenom, nom = (x.get("prenom") or "").strip(), (x.get("nom") or "").strip()
+        if not prenom and not nom:
+            continue
+        p = existants.get(x.get("id")) or Personne(maison_id=m.id)
+        p.ordre, p.prenom, p.nom = i, prenom, nom
+        p.statut = "remplacant" if x.get("statut") == "remplacant" else "fixe"
+        p.taux = min(100, max(1, _entier(x.get("taux"), 100)))
+        p.volume_mois = max(0, _entier(x.get("volume_mois"), 155 * 60))
+        p.postes = [v for v in (x.get("postes") or []) if v in postes_ok]
+        p.referent = [v for v in (x.get("referent") or []) if v in postes_ok]
+        p.solde = _entier(x.get("solde"))
+        p.heures_annee = max(0, _entier(x.get("heures_annee")))
+        p.heures_annee_au = x.get("heures_annee_au") or ""
+        p.fin_contrat = x.get("fin_contrat") or None
+        p.jours_impossibles = sorted({_entier(v) for v in (x.get("jours_impossibles") or []) if 0 <= _entier(v) <= 6})
+        p.preferences = x.get("preferences") or {}
+        p.remarques = (x.get("remarques") or "").strip()
+        p.actif = True
+        if p.id is None:
+            s.add(p)
+            s.flush()
+        gardes.add(p.id)
+    for pid, p in existants.items():
+        if pid not in gardes:
+            p.actif = False
+    s.commit()
+    s.refresh(m)
+    return vue_maison(m)
+
+
+# ---------------------------------------------------------------------------------------- accueil
+@app.get("/api/maisons/{mid}/accueil")
+def accueil(mid: int, u: Utilisateur = Depends(utilisateur), s: Session = Depends(db)):
+    m = maison_de(s, u, mid)
+    tous = s.scalars(select(Mois).where(Mois.maison_id == m.id).order_by(Mois.annee, Mois.mois)).all()
+    aujourd_hui = dt.date.today()
+    courant = next((x for x in tous if (x.annee, x.mois) == (aujourd_hui.year, aujourd_hui.month)), None)
+    a_venir = [x for x in tous if (x.annee, x.mois) > (aujourd_hui.year, aujourd_hui.month)]
+    cible = courant or (a_venir[0] if a_venir else (tous[-1] if tous else None))
+    resume = None
+    if cible and cible.plan and m.postes and m.personnes:
+        e = service.etat(s, m, cible)
+        resume = {"annee": cible.annee, "mois": cible.mois, "nom": e["mois"]["nom"], "etat": cible.etat,
+                  "fautes": len(e["fautes"]), "interim": sum(x["nombre"] for x in e["manques"]),
+                  "alertes": e["alertes"][:8], "date_limite": e["mois"]["date_limite"]}
+    mois_liste = [{"annee": x.annee, "mois": x.mois, "nom": f"{MOIS[x.mois - 1]} {x.annee}", "etat": x.etat,
+                   "a_un_plan": x.plan is not None} for x in tous]
+    an, mo = (int(m.premier_mois[:4]), int(m.premier_mois[5:7])) if m.premier_mois else (aujourd_hui.year, aujourd_hui.month)
+    return {"resume": resume, "mois": mois_liste, "premier_mois": {"annee": an, "mois": mo},
+            "equipe": len([p for p in m.personnes if p.actif]), "postes": len([p for p in m.postes if p.actif])}
+
+
+# ---------------------------------------------------------------------------------------- mois
+def mois_de(s: Session, m: Maison, annee: int, mois: int, creer: bool = True) -> Mois:
+    if not (1 <= mois <= 12 and 2000 <= annee <= 2100):
+        raise HTTPException(404)
+    x = s.scalar(select(Mois).where(Mois.maison_id == m.id, Mois.annee == annee, Mois.mois == mois))
+    if x is None:
+        if not creer:
+            raise HTTPException(404)
+        x = Mois(maison_id=m.id, annee=annee, mois=mois, saisies={}, exceptions=[], verrous=[], infos={})
+        s.add(x)
+        s.commit()
+    return x
+
+
+@app.get("/api/maisons/{mid}/mois/{an}/{mo}")
+def lire_mois(mid: int, an: int, mo: int, u: Utilisateur = Depends(utilisateur), s: Session = Depends(db)):
+    m = maison_de(s, u, mid)
+    return service.etat(s, m, mois_de(s, m, an, mo))
+
+
+@app.put("/api/maisons/{mid}/mois/{an}/{mo}/saisies")
+def changer_saisies(mid: int, an: int, mo: int, d: dict = Body(...), u: Utilisateur = Depends(utilisateur),
+                    s: Session = Depends(db)):
+    m = maison_de(s, u, mid)
+    x = mois_de(s, m, an, mo)
+    nd = calendar.monthrange(an, mo)[1]
+    avant = service.instantane(x)
+    if "a_faire_100" in d:
+        x.a_faire_100 = None if d["a_faire_100"] in (None, "") else max(0, _entier(d["a_faire_100"]))
+    if "saisies" in d:
+        ids = {p.id for p in m.personnes}
+        nouv = copy.deepcopy(x.saisies or {})
+        for pid, v in d["saisies"].items():
+            if _entier(pid) not in ids:
+                continue
+            cur = dict(nouv.get(str(pid), {}))
+            for k in ("vacances", "absences"):
+                if k in v:
+                    cur[k] = sorted({_entier(j) for j in v[k] if 1 <= _entier(j) <= nd})
+            if "requis" in v:
+                cur["requis"] = [{"jour": _entier(r["jour"]), "postes": [_entier(p) for p in r.get("postes", [])]}
+                                 for r in v["requis"] if 1 <= _entier(r.get("jour")) <= nd]
+            for k in ("solde", "heures_annee"):
+                if k in v:
+                    cur[k] = None if v[k] in (None, "") else _entier(v[k])
+                    if cur[k] is None:
+                        cur.pop(k)
+            nouv[str(pid)] = cur
+        x.saisies = nouv
+    service.noter(s, x, u.email, "Saisies du mois mises à jour", avant)
+    s.commit()
+    return service.etat(s, m, x)
+
+
+def _travail(t: Travail) -> dict:
+    ecoule = (maintenant() - t.cree_le).total_seconds()
+    return {"id": t.id, "genre": t.genre, "etat": t.etat, "resultat": t.resultat, "erreur": t.erreur,
+            "duree_prevue": t.duree_prevue, "ecoule": round(ecoule, 1)}
+
+
+@app.post("/api/maisons/{mid}/mois/{an}/{mo}/generer")
+def generer(mid: int, an: int, mo: int, d: dict = Body(default={}), u: Utilisateur = Depends(utilisateur),
+            s: Session = Depends(db)):
+    m = maison_de(s, u, mid)
+    x = mois_de(s, m, an, mo)
+    t = service.traducteur(s, m, x)
+    if not t.postes or not t.personnes:
+        raise service.ErreurMetier("Il faut au moins un poste et une personne pour générer le planning.")
+    duree = service.duree_calcul(t)
+    garder = bool(d.get("garder_verrous", True))
+    email = u.email
+
+    def faire(s2: Session):
+        m2, x2 = s2.get(Maison, mid), s2.get(Mois, x.id)
+        return service.generer(s2, m2, x2, email, garder)
+
+    return {"travail": travaux.lancer(m.id, x.id, "generer", duree, faire)}
+
+
+@app.get("/api/travaux/{tid}")
+def lire_travail(tid: int, u: Utilisateur = Depends(utilisateur), s: Session = Depends(db)):
+    t = s.get(Travail, tid)
+    if not t:
+        raise HTTPException(404)
+    maison_de(s, u, t.maison_id)
+    return _travail(t)
+
+
+@app.post("/api/maisons/{mid}/mois/{an}/{mo}/case")
+def poser_case(mid: int, an: int, mo: int, d: dict = Body(...), u: Utilisateur = Depends(utilisateur),
+               s: Session = Depends(db)):
+    m = maison_de(s, u, mid)
+    x = mois_de(s, m, an, mo)
+    service.changer_case(s, m, x, u.email, _entier(d["personne"]), _entier(d["jour"]),
+                         None if d.get("poste") in (None, "") else _entier(d["poste"]),
+                         d.get("debut"), d.get("fin"), d.get("pause"), d.get("verrouiller"))
+    s.commit()
+    return service.etat(s, m, x)
+
+
+@app.post("/api/maisons/{mid}/mois/{an}/{mo}/essayer")
+def essayer(mid: int, an: int, mo: int, d: dict = Body(...), u: Utilisateur = Depends(utilisateur),
+            s: Session = Depends(db)):
+    m = maison_de(s, u, mid)
+    x = mois_de(s, m, an, mo)
+    return service.essayer_case(s, m, x, _entier(d["personne"]), _entier(d["jour"]),
+                                None if d.get("poste") in (None, "") else _entier(d["poste"]))
+
+
+@app.post("/api/maisons/{mid}/mois/{an}/{mo}/echange")
+def echange(mid: int, an: int, mo: int, d: dict = Body(...), u: Utilisateur = Depends(utilisateur),
+            s: Session = Depends(db)):
+    """Deux personnes échangent leurs cases (le même jour ou deux jours différents)."""
+    m = maison_de(s, u, mid)
+    x = mois_de(s, m, an, mo)
+    pa, pb_ = _entier(d["a"]["personne"]), _entier(d["b"]["personne"])
+    jours = {_entier(d["a"]["jour"]), _entier(d["b"]["jour"])}
+    if pa == pb_:
+        raise service.ErreurMetier("Choisissez deux personnes différentes.")
+    avant = service.instantane(x)
+    avant_plan = copy.deepcopy(x.plan or {"cases": []})
+    plan = copy.deepcopy(x.plan or {"cases": [], "manques": []})
+    nouvelles = []
+    for c in plan["cases"]:
+        if c["jour"] in jours and c["personne"] in (pa, pb_):
+            nouvelles.append({**c, "personne": pb_ if c["personne"] == pa else pa})
+        else:
+            nouvelles.append(c)
+    plan["cases"] = sorted(nouvelles, key=lambda c: (c["jour"], c["personne"]))
+    t = service.traducteur(s, m, x)
+    plan["manques"] = t.manques_calcules(plan)
+    x.plan = plan
+    x.verrous = [v for v in (x.verrous or []) if not (v["jour"] in jours and v["personne"] in (pa, pb_))]
+    if x.etat == "valide":
+        x.etat, x.valide_le = "brouillon", None
+    noms = {p.id: p.nom_complet for p in m.personnes}
+    service.noter(s, x, u.email, f"Échange : {noms.get(pa)} et {noms.get(pb_)}, jour(s) {', '.join(map(str, sorted(jours)))}", avant)
+    s.commit()
+    e = service.etat(s, m, x)
+    e["tipee"] = service.liste_tipee(s, m, x, avant_plan, x.plan)
+    return e
+
+
+@app.post("/api/maisons/{mid}/mois/{an}/{mo}/verrous")
+def verrous(mid: int, an: int, mo: int, d: dict = Body(...), u: Utilisateur = Depends(utilisateur),
+            s: Session = Depends(db)):
+    m = maison_de(s, u, mid)
+    x = mois_de(s, m, an, mo)
+    service.verrouiller(x, d.get("cles", []), bool(d.get("valeur", True)))
+    s.commit()
+    return {"verrous": x.verrous}
+
+
+@app.post("/api/maisons/{mid}/mois/{an}/{mo}/vider")
+def vider(mid: int, an: int, mo: int, u: Utilisateur = Depends(utilisateur), s: Session = Depends(db)):
+    """Commence un planning vide, à remplir à la main (« J'ai déjà mon planning »)."""
+    m = maison_de(s, u, mid)
+    x = mois_de(s, m, an, mo)
+    avant = service.instantane(x)
+    x.plan, x.verrous, x.etat, x.valide_le = {"cases": [], "manques": []}, [], "brouillon", None
+    x.infos = {**(x.infos or {}), "origine": "saisi"}
+    service.noter(s, x, u.email, "Planning vidé pour une saisie à la main", avant)
+    s.commit()
+    return service.etat(s, m, x)
+
+
+@app.post("/api/maisons/{mid}/mois/{an}/{mo}/copier-semaine")
+def copier_semaine(mid: int, an: int, mo: int, d: dict = Body(...), u: Utilisateur = Depends(utilisateur),
+                   s: Session = Depends(db)):
+    """Recopie les cases d'une semaine (ou d'une ligne) sur les semaines suivantes du mois."""
+    m = maison_de(s, u, mid)
+    x = mois_de(s, m, an, mo)
+    nd = calendar.monthrange(an, mo)[1]
+    de = _entier(d["de"])                      # premier jour de la semaine modèle
+    personnes = set(d.get("personnes") or [p.id for p in m.personnes])
+    avant = service.instantane(x)
+    plan = copy.deepcopy(x.plan or {"cases": [], "manques": []})
+    modele = [c for c in plan["cases"] if de <= c["jour"] < de + 7 and c["personne"] in personnes]
+    for decal in range(7, nd, 7):
+        cibles = {(c["personne"], c["jour"] + decal) for c in modele if c["jour"] + decal <= nd}
+        jours_cibles = {j + decal for j in range(de, de + 7) if j + decal <= nd}
+        plan["cases"] = [c for c in plan["cases"] if not (c["personne"] in personnes and c["jour"] in jours_cibles)]
+        for c in modele:
+            if c["jour"] + decal <= nd and (c["personne"], c["jour"] + decal) in cibles:
+                plan["cases"].append({**c, "jour": c["jour"] + decal})
+    t = service.traducteur(s, m, x)
+    plan["manques"] = t.manques_calcules(plan)
+    x.plan = plan
+    service.noter(s, x, u.email, f"Semaine du {de} recopiée", avant)
+    s.commit()
+    return service.etat(s, m, x)
+
+
+@app.post("/api/maisons/{mid}/mois/{an}/{mo}/valider")
+def valider(mid: int, an: int, mo: int, u: Utilisateur = Depends(utilisateur), s: Session = Depends(db)):
+    m = maison_de(s, u, mid)
+    x = mois_de(s, m, an, mo)
+    service.valider_mois(s, m, x, u.email)
+    s.commit()
+    return service.etat(s, m, x)
+
+
+@app.post("/api/maisons/{mid}/mois/{an}/{mo}/proposer")
+def proposer(mid: int, an: int, mo: int, d: dict = Body(...), u: Utilisateur = Depends(utilisateur),
+             s: Session = Depends(db)):
+    m = maison_de(s, u, mid)
+    x = mois_de(s, m, an, mo)
+    if not x.plan:
+        raise service.ErreurMetier("Ce mois n'a pas encore de planning : générez-le d'abord.")
+    genre, donnees = d.get("genre"), d.get("donnees") or {}
+
+    def faire(s2: Session):
+        return service.proposer(s2, s2.get(Maison, mid), s2.get(Mois, x.id), genre, donnees)
+
+    return {"travail": travaux.lancer(m.id, x.id, "proposer", 12, faire)}
+
+
+@app.post("/api/maisons/{mid}/mois/{an}/{mo}/appliquer")
+def appliquer(mid: int, an: int, mo: int, d: dict = Body(...), u: Utilisateur = Depends(utilisateur),
+              s: Session = Depends(db)):
+    m = maison_de(s, u, mid)
+    x = mois_de(s, m, an, mo)
+    t = s.get(Travail, _entier(d.get("travail")))
+    if not t or t.maison_id != m.id or t.mois_id != x.id or t.genre != "proposer" or not t.resultat:
+        raise service.ErreurMetier("Cette proposition n'existe plus : relancez la modification.")
+    if t.resultat.get("utilisee"):
+        raise service.ErreurMetier("Cette proposition a déjà été appliquée.")
+    liste = service.valider_solution(s, m, x, u.email, t.resultat, _entier(d.get("rang"), 1))
+    t.resultat = {**t.resultat, "utilisee": True}
+    s.commit()
+    e = service.etat(s, m, x)
+    e["tipee"] = liste
+    return e
+
+
+@app.get("/api/maisons/{mid}/mois/{an}/{mo}/pourquoi")
+def pourquoi(mid: int, an: int, mo: int, jour: int, personne: int | None = None, poste: int | None = None,
+             u: Utilisateur = Depends(utilisateur), s: Session = Depends(db)):
+    m = maison_de(s, u, mid)
+    return service.pourquoi(s, m, mois_de(s, m, an, mo), jour, personne, poste)
+
+
+@app.get("/api/maisons/{mid}/mois/{an}/{mo}/historique")
+def historique(mid: int, an: int, mo: int, u: Utilisateur = Depends(utilisateur), s: Session = Depends(db)):
+    m = maison_de(s, u, mid)
+    x = mois_de(s, m, an, mo)
+    hs = s.scalars(select(Historique).where(Historique.mois_id == x.id).order_by(Historique.id.desc()).limit(200)).all()
+    return [{"id": h.id, "quand": h.quand.isoformat(timespec="minutes") + "Z", "qui": h.qui, "libelle": h.libelle,
+             "changements": len(h.changements or [])} for h in hs]
+
+
+@app.post("/api/maisons/{mid}/mois/{an}/{mo}/historique/{hid}/annuler")
+def annuler(mid: int, an: int, mo: int, hid: int, u: Utilisateur = Depends(utilisateur), s: Session = Depends(db)):
+    """Revient à l'état d'avant ce changement (et donc d'avant tous les changements qui l'ont suivi)."""
+    m = maison_de(s, u, mid)
+    x = mois_de(s, m, an, mo)
+    h = s.get(Historique, hid)
+    if not h or h.mois_id != x.id:
+        raise HTTPException(404)
+    avant = service.instantane(x)
+    plan_avant = x.plan
+    service.annuler(s, x, h)
+    service.noter(s, x, u.email, f"Retour en arrière : avant « {h.libelle} »", avant)
+    s.commit()
+    e = service.etat(s, m, x)
+    e["tipee"] = service.liste_tipee(s, m, x, plan_avant, x.plan or {"cases": []})
+    return e
+
+
+# ---------------------------------------------------------------------------------------- suivi sur 12 mois
+@app.get("/api/maisons/{mid}/suivi/{an}")
+def suivi(mid: int, an: int, u: Utilisateur = Depends(utilisateur), s: Session = Depends(db)):
+    m = maison_de(s, u, mid)
+    r = reglages(m)
+    rows = {x.mois: x for x in s.scalars(select(Mois).where(Mois.maison_id == m.id, Mois.annee == an)).all()}
+    personnes = []
+    for p in [p for p in m.personnes if p.actif]:
+        mois_l = []
+        for mo in range(1, 13):
+            x = rows.get(mo)
+            sa = (x.saisies or {}).get(str(p.id), {}) if x else {}
+            minutes = sum(c.get("compte", 0) for c in (x.plan or {}).get("cases", []) if c["personne"] == p.id) if x and x.plan else None
+            du = None
+            if p.statut == "fixe":
+                af = x.a_faire_100 if x and x.a_faire_100 is not None else a_faire_calcule(m, an, mo)
+                du = af * p.taux // 100
+            mois_l.append({"mois": mo, "minutes": minutes, "du": du, "etat": x.etat if x else None,
+                           "vacances": len(sa.get("vacances", [])), "absences": len(sa.get("arrets", []) + sa.get("absences", []))})
+        ligne = {"id": p.id, "nom": p.nom_complet, "statut": p.statut, "taux": p.taux, "mois": mois_l,
+                 "fin_contrat": p.fin_contrat, "solde": p.solde}
+        if p.statut == "remplacant":
+            base = p.heures_annee if p.heures_annee_au[:4] == str(an) else 0
+            depuis = int(p.heures_annee_au[5:7]) if p.heures_annee_au[:4] == str(an) else 0
+            plan_total = sum(x["minutes"] or 0 for x in mois_l if x["mois"] > depuis)
+            ligne.update({"quota": r["quota_annuel_remplacant"], "fait": base + plan_total, "volume": p.volume_mois,
+                          "base_tipee": base, "base_tipee_au": p.heures_annee_au})
+        personnes.append(ligne)
+    # Semaines tendues : trop de monde en vacances la même semaine.
+    tendues = []
+    for mo, x in sorted(rows.items()):
+        nd = calendar.monthrange(an, mo)[1]
+        compte: dict[int, set] = {}
+        for pid, sa in (x.saisies or {}).items():
+            for j in sa.get("vacances", []):
+                semaine = dt.date(an, mo, j).isocalendar()[1]
+                compte.setdefault(semaine, set()).add(pid)
+        for sem, qui in sorted(compte.items()):
+            if len(qui) >= max(3, len(personnes) // 5):
+                tendues.append({"mois": mo, "semaine": sem, "personnes": len(qui)})
+        _ = nd
+    return {"annee": an, "personnes": personnes, "tendues": tendues, "mois": [MOIS[i] for i in range(12)]}
+
+
+# ---------------------------------------------------------------------------------------- pages web
+if config.WEB_DIST.exists():
+    app.mount("/assets", StaticFiles(directory=config.WEB_DIST / "assets"), name="assets")
+
+
+@app.get("/{chemin:path}", include_in_schema=False)
+def page(chemin: str) -> Any:
+    if chemin.startswith("api/"):
+        raise HTTPException(404)
+    fichier = config.WEB_DIST / chemin
+    if chemin and fichier.is_file() and config.WEB_DIST in fichier.resolve().parents:
+        return FileResponse(fichier)
+    index = config.WEB_DIST / "index.html"
+    if index.exists():
+        return FileResponse(index)
+    return JSONResponse({"detail": "Pages web non construites : cd web && npm install && npm run build"}, 503)

@@ -1,0 +1,324 @@
+import { useCallback, useEffect, useState } from "react";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
+import {
+  ArrowLeftRight, CalendarPlus, CheckCircle2, ChevronLeft, ChevronRight, ClipboardList, Copy, FileSpreadsheet, History,
+  Mail, Printer, RotateCcw, ShieldAlert, ShieldCheck, Sparkles, Table2, Timer, UserMinus, UserRoundCheck, Wand2,
+} from "lucide-react";
+import { api, attendreTravail } from "../api";
+import { Alerte, Badge, Barre, Bouton, Carte, Chargement, Modale, useToast } from "../components/ui";
+import { useMaison } from "../contexte";
+import type { EtatMois, ListeTipee } from "../types";
+import { MOIS, copier, couleurTexte, heure, hm, moisSuivant } from "../util";
+import Grille, { type Selection } from "./planning/Grille";
+import Panneau from "./planning/Panneau";
+import Modification, { ListeTipeeVue, type Genre } from "./planning/Modifications";
+import SaisiesMois from "./planning/SaisiesMois";
+import Heures from "./planning/Heures";
+
+type Onglet = "grille" | "heures" | "saisies" | "controle" | "historique";
+
+export default function Planning() {
+  const { an, mo } = useParams();
+  const annee = Number(an), mois = Number(mo);
+  const { maison } = useMaison();
+  const nav = useNavigate();
+  const toast = useToast();
+  const [params, setParams] = useSearchParams();
+  const [e, setE] = useState<EtatMois | null>(null);
+  const [onglet, setOnglet] = useState<Onglet>("grille");
+  const [sel, setSel] = useState<Selection>(null);
+  const [gen, setGen] = useState<{ fraction: number; prevu: number } | null>(null);
+  const [modif, setModif] = useState<Genre | null>(null);
+  const [vue, setVue] = useState<"tipee" | "mail" | null>(null);
+  const [blocages, setBlocages] = useState<string[] | null>(null);
+  const [tipee, setTipee] = useState<ListeTipee | null>(null);
+  const [pinceau, setPinceau] = useState<number | "libre" | null>(null);
+  const [semaineModele, setSemaineModele] = useState(1);
+  const base = `/maisons/${maison.id}/mois/${annee}/${mois}`;
+
+  const charger = useCallback(async () => {
+    setE(await api.get<EtatMois>(base));
+  }, [base]);
+
+  useEffect(() => { setE(null); setSel(null); charger(); }, [charger]);
+  useEffect(() => {
+    const a = params.get("action") as Genre | null;
+    if (a && e?.mois.a_un_plan) { setModif(a); params.delete("action"); setParams(params, { replace: true }); }
+    if (params.get("saisie") && e) {
+      params.delete("saisie"); setParams(params, { replace: true });
+      if (!e.mois.a_un_plan) api.post<EtatMois>(`${base}/vider`).then((x) => { setE(x); toast("Grille vide prête : cliquez sur une case pour la remplir."); });
+    }
+  }, [params, e, setParams, base, toast]);
+
+  async function generer() {
+    setBlocages(null);
+    try {
+      const { travail } = await api.post<{ travail: number }>(`${base}/generer`, { garder_verrous: true });
+      setGen({ fraction: 0, prevu: 0 });
+      const r = await attendreTravail<{ statut: string; blocages?: string[]; duree?: number }>(travail, (f, t) => setGen({ fraction: f, prevu: t.duree_prevue }));
+      if (r.statut !== "OK") {
+        setBlocages(r.blocages?.length ? r.blocages : ["Aucun planning ne respecte toutes les règles obligatoires. Vérifiez les heures maximum, les postes de chacun et les absences."]);
+      } else {
+        toast(`Planning généré en ${Math.round(r.duree ?? 0)} secondes. Contrôle refait.`);
+        setOnglet("grille");
+      }
+      await charger();
+    } catch (x) { toast((x as Error).message, true); }
+    setGen(null);
+  }
+
+  async function valider() {
+    try { setE(await api.post<EtatMois>(`${base}/valider`)); toast("Planning validé."); }
+    catch (x) { toast((x as Error).message, true); }
+  }
+
+  const onEtat = (x: EtatMois) => { setE(x); if (x.tipee) setTipee(x.tipee); };
+
+  async function choisir(s: Selection) {
+    if (pinceau !== null && s?.type === "case") {
+      try {
+        setE(await api.post<EtatMois>(`${base}/case`, { personne: s.personne, jour: s.jour, poste: pinceau === "libre" ? null : pinceau }));
+      } catch (x) { toast((x as Error).message, true); }
+      return;
+    }
+    setSel(s);
+  }
+
+  async function copierSemaine() {
+    try {
+      setE(await api.post<EtatMois>(`${base}/copier-semaine`, { de: semaineModele }));
+      toast("Semaine recopiée sur tout le mois. Le contrôle a été refait.");
+    } catch (x) { toast((x as Error).message, true); }
+  }
+  if (!e) return <Chargement />;
+  const [pa, pm] = moisSuivant(annee, mois, -1), [sa, sm] = moisSuivant(annee, mois, 1);
+  const nbInterim = e.manques.reduce((s, m) => s + m.nombre, 0);
+  const limite = new Date(e.mois.date_limite + "T12:00");
+  const joursAvant = Math.ceil((limite.getTime() - Date.now()) / 86400000);
+
+  return (
+    <>
+      <div className="page-head">
+        <div>
+          <div className="row">
+            <button className="btn btn-ghost icon-btn" onClick={() => nav(`/m/${maison.id}/mois/${pa}/${pm}`)} aria-label="Mois d'avant"><ChevronLeft size={18} /></button>
+            <h1 style={{ textTransform: "capitalize", minWidth: 190, textAlign: "center" }}>{MOIS[mois - 1]} {annee}</h1>
+            <button className="btn btn-ghost icon-btn" onClick={() => nav(`/m/${maison.id}/mois/${sa}/${sm}`)} aria-label="Mois suivant"><ChevronRight size={18} /></button>
+          </div>
+          <div className="row-wrap mt-8">
+            {e.mois.a_un_plan && (e.fautes.length === 0 ? <Badge type="ok"><ShieldCheck size={12} /> 0 faute CCT</Badge> : <Badge type="danger"><ShieldAlert size={12} /> {e.fautes.length} faute{e.fautes.length > 1 ? "s" : ""}</Badge>)}
+            {e.mois.a_un_plan && (nbInterim ? <Badge type="warn">Intérim : {nbInterim} case{nbInterim > 1 ? "s" : ""}</Badge> : <Badge type="ok">Pas d'intérim</Badge>)}
+            {e.mois.etat === "valide" ? <Badge type="ok"><CheckCircle2 size={12} /> Validé</Badge> : e.mois.a_un_plan ? <Badge type="neutre">Brouillon</Badge> : null}
+            {e.feries.length > 0 && <Badge type="neutre">Fériés : {e.feries.map((f) => `${f.jour} (${f.nom})`).join(", ")}</Badge>}
+            {e.mois.infos.duree !== undefined && <span className="muted small row gap-4"><Timer size={13} />calculé en {Math.round(e.mois.infos.duree)} s</span>}
+          </div>
+        </div>
+        <div className="right row-wrap">
+          {e.mois.a_un_plan && <Bouton icone={<Printer size={15} />} onClick={() => { setOnglet("grille"); setTimeout(() => window.print(), 50); }}>Imprimer A4</Bouton>}
+          {e.mois.a_un_plan && <Bouton icone={<FileSpreadsheet size={15} />} onClick={() => setVue("tipee")}>Vue tipee</Bouton>}
+          {nbInterim > 0 && <Bouton icone={<Mail size={15} />} onClick={() => setVue("mail")}>Mail d'intérim</Bouton>}
+          <Bouton variante={e.mois.a_un_plan ? undefined : "primary"} icone={e.mois.a_un_plan ? <RotateCcw size={15} /> : <Sparkles size={15} />} onClick={generer} chargement={!!gen}>
+            {e.mois.a_un_plan ? "Recalculer" : "Générer le planning"}
+          </Bouton>
+          {e.mois.a_un_plan && e.mois.etat !== "valide" && <Bouton variante="primary" icone={<CheckCircle2 size={15} />} disabled={e.fautes.length > 0} title={e.fautes.length ? "Un planning avec une faute ne peut pas être validé" : undefined} onClick={valider}>Valider</Bouton>}
+        </div>
+      </div>
+
+      {e.mois.a_un_plan && (
+        <div className="barre-outils">
+          <Bouton icone={<UserMinus size={15} />} onClick={() => setModif("absent")}>Absent</Bouton>
+          <Bouton icone={<CalendarPlus size={15} />} onClick={() => setModif("besoin")}>Changement de besoin</Bouton>
+          <Bouton icone={<UserRoundCheck size={15} />} onClick={() => setModif("presence")}>Présence requise</Bouton>
+          <Bouton icone={<ArrowLeftRight size={15} />} onClick={() => setModif("echange")}>Échange</Bouton>
+          <div className="grow" />
+          <span className="muted small">{e.mois.etat !== "valide" && joursAvant >= 0 ? `À communiquer d'ici le ${limite.toLocaleDateString("fr-CH", { day: "numeric", month: "long" })} (dans ${joursAvant} jour${joursAvant > 1 ? "s" : ""})` : ""}</span>
+        </div>
+      )}
+
+      {blocages && (
+        <div className="mt-8" style={{ marginBottom: 14 }}>
+          <Alerte type="danger"><strong>Aucun planning possible avec toutes les règles obligatoires.</strong> Le moteur ne triche pas : voici ce qui débloquerait.
+            <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>{blocages.map((b) => <li key={b}>{b}</li>)}</ul>
+          </Alerte>
+        </div>
+      )}
+
+      <div className="tabs">
+        <button className={onglet === "grille" ? "on" : ""} onClick={() => setOnglet("grille")}><Table2 size={15} />Planning</button>
+        <button className={onglet === "heures" ? "on" : ""} onClick={() => setOnglet("heures")}><Timer size={15} />Heures</button>
+        <button className={onglet === "saisies" ? "on" : ""} onClick={() => setOnglet("saisies")}><ClipboardList size={15} />Vacances et compteurs</button>
+        <button className={onglet === "controle" ? "on" : ""} onClick={() => setOnglet("controle")}>{e.fautes.length ? <ShieldAlert size={15} className="danger" /> : <ShieldCheck size={15} />}Contrôle {e.fautes.length ? `(${e.fautes.length})` : ""}</button>
+        <button className={onglet === "historique" ? "on" : ""} onClick={() => setOnglet("historique")}><History size={15} />Historique</button>
+      </div>
+
+      {onglet === "grille" && e.mois.a_un_plan && (
+        <div className="card row-wrap ne-pas-imprimer" style={{ padding: "8px 12px", marginBottom: 12 }}>
+          <span className="small strong">Saisie rapide</span>
+          <span className="muted small">choisissez un symbole, puis cliquez sur les cases :</span>
+          <div className="row gap-4">
+            {e.postes.map((p) => (
+              <button key={p.id} className="pastille" style={{ ...couleurTexte(p.couleur), border: pinceau === p.id ? `2px solid ${p.couleur}` : "2px solid transparent", cursor: "pointer" }}
+                onClick={() => { setPinceau(pinceau === p.id ? null : p.id); setSel(null); }}>{p.symbole}</button>
+            ))}
+            <button className="pastille" style={{ background: "var(--weekend)", border: pinceau === "libre" ? "2px solid var(--ink-3)" : "2px solid transparent", cursor: "pointer" }}
+              onClick={() => { setPinceau(pinceau === "libre" ? null : "libre"); setSel(null); }}>Libre</button>
+          </div>
+          {pinceau !== null && <Bouton taille="sm" variante="ghost" onClick={() => setPinceau(null)}>Arrêter</Bouton>}
+          <div className="grow" />
+          <span className="muted small">Copier la semaine du</span>
+          <select className="input input-sm" value={semaineModele} onChange={(x) => setSemaineModele(Number(x.target.value))}>
+            {e.jours.filter((j) => j.js === 0 || j.jour === 1).map((j) => <option key={j.jour} value={j.jour}>{j.court} {j.jour}</option>)}
+          </select>
+          <Bouton taille="sm" icone={<Copy size={13} />} onClick={copierSemaine}>sur tout le mois</Bouton>
+        </div>
+      )}
+      {onglet === "grille" && (
+        e.mois.a_un_plan ? <Grille e={e} selection={sel} onChoisir={choisir} maisonNom={maison.nom} /> : (
+          <Carte>
+            <div className="vide" style={{ padding: "48px 20px" }}>
+              <Wand2 size={30} />
+              <h2 className="mt-12" style={{ color: "var(--ink)" }}>Le planning de {MOIS[mois - 1]} n'existe pas encore</h2>
+              <p className="mt-8" style={{ maxWidth: 520, margin: "8px auto 0" }}>1. Entrez les vacances et les compteurs de tipee (onglet « Vacances et compteurs »). 2. Générez : le moteur construit le mois en respectant la CCT et vos règles.</p>
+              <div className="row mt-16" style={{ justifyContent: "center" }}>
+                <Bouton onClick={() => setOnglet("saisies")}>Vacances et compteurs</Bouton>
+                <Bouton variante="primary" icone={<Sparkles size={15} />} onClick={generer}>Générer le planning</Bouton>
+                <Bouton variante="ghost" onClick={async () => setE(await api.post<EtatMois>(`${base}/vider`))}>J'ai déjà mon planning : le saisir</Bouton>
+              </div>
+            </div>
+          </Carte>
+        )
+      )}
+      {onglet === "heures" && <Heures e={e} />}
+      {onglet === "saisies" && <SaisiesMois e={e} base={base} onEtat={setE} />}
+      {onglet === "controle" && <Controle e={e} onVoir={(f) => { if (f.personne && f.jour) { setOnglet("grille"); setSel({ type: "case", personne: f.personne, jour: f.jour }); } }} />}
+      {onglet === "historique" && <Historique base={base} onEtat={onEtat} />}
+
+      {sel && onglet === "grille" && <Panneau e={e} base={base} selection={sel} onFermer={() => setSel(null)} onEtat={setE} />}
+      {modif && <Modification genre={modif} e={e} base={base} onFermer={() => setModif(null)} onEtat={setE} />}
+      {gen && (
+        <Modale titre="Le moteur construit le planning" sous="Il cherche, parmi des milliards de plannings, celui qui respecte toutes les règles, priorité par priorité." onFermer={() => undefined}>
+          <div className="col gap-12" style={{ padding: "12px 0 8px" }}>
+            <Barre fraction={gen.fraction} />
+            <div className="row small muted"><span className="grow">CCT, besoins, heures de chacun, week-ends, préférences…</span><span>environ {gen.prevu} s</span></div>
+          </div>
+        </Modale>
+      )}
+      {vue === "tipee" && <VueTipee e={e} onFermer={() => setVue(null)} />}
+      {vue === "mail" && <MailInterim e={e} onFermer={() => setVue(null)} />}
+      {tipee && !modif && (
+        <Modale titre="À recopier dans tipee" sous="Seulement les cases qui changent." onFermer={() => setTipee(null)} large pied={<Bouton variante="primary" onClick={() => setTipee(null)}>Terminé</Bouton>}>
+          <ListeTipeeVue liste={tipee} />
+        </Modale>
+      )}
+    </>
+  );
+}
+
+function Controle({ e, onVoir }: { e: EtatMois; onVoir: (f: EtatMois["fautes"][number]) => void }) {
+  const autres = e.alertes;
+  return (
+    <div className="col gap-16">
+      {e.fautes.length === 0 ? (
+        <Alerte type="ok"><strong>0 faute CCT.</strong> Le contrôle indépendant (un programme écrit séparément du moteur) a repassé chaque règle obligatoire et chaque compteur, à la minute.</Alerte>
+      ) : (
+        <Carte titre={`${e.fautes.length} faute(s) à corriger avant de valider`} pad={false}>
+          <table className="table"><tbody>
+            {e.fautes.map((f, i) => (
+              <tr key={i}>
+                <td style={{ width: 230 }}><div className="strong small">{f.regle}</div><div className="tiny muted">{f.source}</div></td>
+                <td>{f.texte}</td>
+                <td className="r">{f.personne && f.jour ? <Bouton taille="sm" variante="ghost" onClick={() => onVoir(f)}>Voir</Bouton> : null}</td>
+              </tr>
+            ))}
+          </tbody></table>
+        </Carte>
+      )}
+      {autres.length > 0 && (
+        <Carte titre="À regarder (pas des fautes)" pad={false}>
+          <table className="table"><tbody>
+            {autres.map((f, i) => <tr key={i}><td style={{ width: 230 }}><div className="strong small">{f.regle}</div><div className="tiny muted">{f.source}</div></td><td>{f.texte}</td></tr>)}
+          </tbody></table>
+        </Carte>
+      )}
+      <Carte titre="Mesures du mois">
+        <div className="grid-4">
+          <div><div className="muted small">Cases d'intérim</div><div className="strong num" style={{ fontSize: 20 }}>{e.mesures.interim ?? 0}</div></div>
+          <div><div className="muted small">Sur un poste « jamais en intérim »</div><div className="strong num" style={{ fontSize: 20 }}>{e.mesures.interim_jamais ?? 0}</div></div>
+          <div><div className="muted small">Jours de repos isolés</div><div className="strong num" style={{ fontSize: 20 }}>{e.mesures.repos_isoles ?? 0}</div></div>
+          <div><div className="muted small">Heures hors de la zone visée (total)</div><div className="strong num" style={{ fontSize: 20 }}>{hm(e.mesures.hors_fenetre ?? 0)}</div></div>
+        </div>
+      </Carte>
+    </div>
+  );
+}
+
+function Historique({ base, onEtat }: { base: string; onEtat: (x: EtatMois) => void }) {
+  const toast = useToast();
+  const [liste, setListe] = useState<{ id: number; quand: string; qui: string; libelle: string; changements: number }[] | null>(null);
+  const charger = useCallback(() => api.get<typeof liste>(`${base}/historique`).then(setListe), [base]);
+  useEffect(() => { charger(); }, [charger]);
+  if (!liste) return <Chargement />;
+  return (
+    <Carte titre="Qui a changé quoi, et quand" pad={false}>
+      {liste.length === 0 ? <div className="vide">Aucun changement pour l'instant.</div> : (
+        <table className="table"><tbody>
+          {liste.map((h) => (
+            <tr key={h.id}>
+              <td className="num muted small" style={{ width: 150 }}>{new Date(h.quand).toLocaleString("fr-CH", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</td>
+              <td>{h.libelle}</td>
+              <td className="muted small">{h.qui}</td>
+              <td className="r"><Bouton taille="sm" variante="ghost" icone={<RotateCcw size={13} />} onClick={async () => {
+                try { onEtat(await api.post<EtatMois>(`${base}/historique/${h.id}/annuler`)); toast("Retour en arrière fait."); charger(); }
+                catch (x) { toast((x as Error).message, true); }
+              }}>Revenir avant</Bouton></td>
+            </tr>
+          ))}
+        </tbody></table>
+      )}
+    </Carte>
+  );
+}
+
+function VueTipee({ e, onFermer }: { e: EtatMois; onFermer: () => void }) {
+  const postes = new Map(e.postes.map((p) => [p.id, p]));
+  return (
+    <Modale titre={`Vue tipee : ${e.mois.nom}`} sous="Rangé comme tipee : une personne après l'autre, jour par jour, avec les horaires." onFermer={onFermer} large
+      pied={<Bouton variante="primary" onClick={onFermer}>Fermer</Bouton>}>
+      <div className="col gap-16">
+        {e.lignes.map((l) => {
+          const cs = e.cases.filter((c) => c.personne === l.id).sort((a, b) => a.jour - b.jour);
+          return (
+            <div key={l.id}>
+              <div className="row"><h3 className="grow">{l.nom}</h3><span className="muted small num">{cs.length} jours · {hm(l.prevu)}</span></div>
+              <div className="row-wrap mt-4">
+                {cs.map((c) => {
+                  const p = c.poste != null ? postes.get(c.poste) : undefined;
+                  const j = e.jours[c.jour - 1];
+                  return (
+                    <span key={c.jour} className="card small" style={{ padding: "3px 8px" }}>
+                      <span className="muted">{j.court} {c.jour}</span> <span className="pastille" style={couleurTexte(p?.couleur ?? "#475569")}>{p?.symbole ?? "Autre"}</span>{" "}
+                      <span className="num muted">{heure(c.debut ?? p?.debut ?? 0)}–{heure(c.fin ?? p?.fin ?? 0)}</span>
+                    </span>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </Modale>
+  );
+}
+
+function MailInterim({ e, onFermer }: { e: EtatMois; onFermer: () => void }) {
+  const toast = useToast();
+  return (
+    <Modale titre="Mail d'intérim" sous="Une ligne par besoin. L'appli n'envoie rien : copiez le texte ou ouvrez votre messagerie." onFermer={onFermer}
+      pied={<>
+        <Bouton icone={<Copy size={15} />} onClick={() => { copier(e.mail_interim); toast("Texte copié."); }}>Copier</Bouton>
+        <a className="btn btn-primary" href={`mailto:?subject=${encodeURIComponent(`Intérim ${e.mois.nom}`)}&body=${encodeURIComponent(e.mail_interim)}`}><Mail size={15} />Ouvrir la messagerie</a>
+      </>}>
+      <textarea className="input" readOnly rows={Math.min(20, e.mail_interim.split("\n").length + 1)} style={{ width: "100%", fontFamily: "inherit" }} value={e.mail_interim} />
+    </Modale>
+  );
+}

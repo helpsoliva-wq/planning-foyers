@@ -1,0 +1,609 @@
+# -*- coding: utf-8 -*-
+"""
+Le travail de l'appli sur un mois : générer, contrôler, modifier, expliquer, revenir en arrière.
+Tout passe par le Traducteur (noms ↔ numéros) et par la porte du calcul (anonymat vérifié).
+"""
+from __future__ import annotations
+
+import calendar
+import copy
+import datetime as dt
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from . import calcul, config
+from .base import Historique, Maison, Mois, Personne, maintenant
+from .phrases import JOURS, JOURS_COURTS, MOIS, Phrases
+from .traduction import H, Traducteur, a_faire, a_faire_calcule, hm, reglages, saisie
+
+
+class ErreurMetier(Exception):
+    """Une demande impossible, expliquée en une phrase pour la personne qui planifie."""
+
+
+# ---------------------------------------------------------------------------------------- contexte
+def plans_de_l_annee(s: Session, maison: Maison, annee: int) -> dict:
+    rows = s.scalars(select(Mois).where(Mois.maison_id == maison.id, Mois.annee == annee)).all()
+    return {(r.annee, r.mois): r.plan for r in rows if r.plan}
+
+
+def mois_precedent(s: Session, maison: Maison, m: Mois) -> Mois | None:
+    an, mo = (m.annee, m.mois - 1) if m.mois > 1 else (m.annee - 1, 12)
+    return s.scalar(select(Mois).where(Mois.maison_id == maison.id, Mois.annee == an, Mois.mois == mo))
+
+
+def traducteur(s: Session, maison: Maison, m: Mois) -> Traducteur:
+    return Traducteur(maison, m, plans_de_l_annee(s, maison, m.annee), mois_precedent(s, maison, m))
+
+
+def noms_interdits(maison: Maison) -> set[str]:
+    noms = {maison.nom}
+    for p in maison.personnes:
+        noms |= {p.prenom, p.nom, p.nom_complet, p.remarques}
+    for p in maison.postes:
+        noms |= {p.symbole, p.description}
+    return {n for n in noms if n}
+
+
+def appeler(maison: Maison, action: str, message: dict, delai: float = 300):
+    return calcul.appeler(action, message, noms_interdits(maison), delai)
+
+
+# ---------------------------------------------------------------------------------------- historique
+def instantane(m: Mois) -> dict:
+    return copy.deepcopy({"plan": m.plan, "saisies": m.saisies, "exceptions": m.exceptions,
+                          "verrous": m.verrous, "etat": m.etat})
+
+
+def noter(s: Session, m: Mois, qui: str, libelle: str, avant: dict, changements: list | None = None):
+    s.add(Historique(mois_id=m.id, qui=qui, libelle=libelle, etat_avant=avant, changements=changements or []))
+
+
+def annuler(s: Session, m: Mois, h: Historique):
+    e = h.etat_avant
+    m.plan, m.saisies, m.exceptions, m.verrous = e["plan"], e["saisies"], e["exceptions"], e["verrous"]
+    m.etat = e.get("etat", "brouillon")
+    if m.etat != "valide":
+        m.valide_le = None
+
+
+# ---------------------------------------------------------------------------------------- état d'un mois
+def jours_du_mois(t: Traducteur) -> list[dict]:
+    sortie = []
+    for d in range(1, t.nd + 1):
+        js = calendar.weekday(t.m.annee, t.m.mois, d)
+        sortie.append({"jour": d, "js": js, "court": JOURS_COURTS[js], "weekend": js >= 5,
+                       "ferie": t.feries.get(d)})
+    return sortie
+
+
+def controle(t: Traducteur, plan_db: dict) -> tuple[dict, dict]:
+    """Contrôle indépendant du plan (en numéros), et le problème utilisé."""
+    pb = t.probleme(plan_db)
+    plan = t.plan_vers_moteur({**plan_db, "manques": t.manques_calcules(plan_db)})
+    res = appeler(t.maison, "controler", {"probleme": pb, "plan": plan})
+    return res, pb
+
+
+def etat(s: Session, maison: Maison, m: Mois) -> dict:
+    t = traducteur(s, maison, m)
+    ph = Phrases(t)
+    plan_db = m.plan or {"cases": [], "manques": []}
+    plan_db = {**plan_db, "manques": t.manques_calcules(plan_db)}
+    res, pb = controle(t, plan_db)
+    compteurs = res["compteurs"]
+    lignes = []
+    for p in t.personnes:
+        n = t.num_pers[p.id]
+        o = t.objectifs[p.id]
+        c = compteurs.get(n, compteurs.get(str(n), {})) or {}
+        prevu = c.get("minutes", o.credit)
+        sa = saisie(m, p)
+        cases = sorted((x for x in plan_db["cases"] if x["personne"] == p.id), key=lambda x: x["jour"])
+        detail_cases: dict = {}
+        for x in cases:
+            nom = next((po.symbole for po in t.postes if po.id == x.get("poste")), "Autre")
+            detail_cases.setdefault((nom, x.get("compte", 0)), 0)
+            detail_cases[(nom, x.get("compte", 0))] += 1
+        detail = " + ".join(f"{k} × {nom} {hm(cpt)}" for (nom, cpt), k in detail_cases.items())
+        if o.credit or sa.get("credit_absent"):
+            detail += (" + " if detail else "") + f"{hm(o.credit + int(sa.get('credit_absent', 0)))} déjà comptées"
+        solde = sa.get("solde", p.solde) or 0
+        ligne = {
+            "id": p.id, "nom": p.nom_complet, "prenom": p.prenom, "statut": p.statut, "taux": p.taux,
+            "prevu": prevu, "detail": detail or "rien de prévu",
+            "du": o.du, "cible": o.cible, "maximum": o.maximum, "fenetre": list(o.fenetre),
+            "objectif_detail": o.detail, "weekends": c.get("weekends", 0), "jours": c.get("jours", 0),
+            "semaines": c.get("minutes_semaine", {}),
+            "vacances": sa.get("vacances", []), "absences": sa.get("absences", []), "arrets": sa.get("arrets", []),
+            "requis": sa.get("requis", []), "remarques": p.remarques,
+        }
+        if p.statut == "fixe":
+            ligne["ecart"] = prevu - (o.du or 0)
+            ligne["solde"] = solde
+            ligne["solde_fin"] = solde + prevu - (o.du or 0)
+        else:
+            ligne["volume"] = p.volume_mois
+            ligne["quota_reste"] = o.quota_reste
+            ligne["quota_annuel"] = reglages(maison)["quota_annuel_remplacant"]
+            ligne["quota_apres"] = (o.quota_reste or 0) - prevu
+            ligne["rythme"] = o.plafond_rythme
+            ligne["message_rythme"] = o.message_rythme
+        lignes.append(ligne)
+    fautes = [ph.faute(f) for f in res["fautes"]]
+    alertes = [ph.faute(f) for f in res.get("alertes", [])]
+    alertes += alertes_metier(t, lignes, ph)
+    manques = [{**x, "symbole": next(po.symbole for po in t.postes if po.id == x["poste"])} for x in plan_db["manques"]]
+    r = reglages(maison)
+    limite = date_limite(m, r["delai_communication_jours"])
+    return {
+        "mois": {"id": m.id, "annee": m.annee, "mois": m.mois, "nom": f"{MOIS[m.mois - 1]} {m.annee}",
+                 "etat": m.etat, "valide_le": m.valide_le.isoformat() if m.valide_le else None,
+                 "a_faire_100": a_faire(maison, m), "a_faire_calcule": a_faire_calcule(maison, m.annee, m.mois),
+                 "a_faire_saisi": m.a_faire_100 is not None, "date_limite": limite.isoformat(),
+                 "a_un_plan": m.plan is not None, "infos": m.infos or {}},
+        "jours": jours_du_mois(t),
+        "feries": [{"jour": d, "nom": n} for d, n in sorted(t.feries.items())],
+        "postes": [{"id": po.id, "symbole": po.symbole, "couleur": po.couleur, "debut": po.debut, "fin": po.fin,
+                    "compte": po.compte, "type": po.type, "interim": po.interim} for po in t.postes],
+        "besoins": {str(po.id): {str(d): t.nombre_voulu(po, d) for d in range(1, t.nd + 1)} for po in t.postes},
+        "lignes": lignes,
+        "cases": plan_db["cases"],
+        "verrous": m.verrous or [],
+        "manques": manques,
+        "exceptions": m.exceptions or [],
+        "fautes": fautes,
+        "alertes": alertes,
+        "mesures": res.get("mesures", {}),
+        "mail_interim": mail_interim(t, manques),
+    }
+
+
+def date_limite(m: Mois, delai: int) -> dt.date:
+    return dt.date(m.annee, m.mois, 1) - dt.timedelta(days=delai)
+
+
+def alertes_metier(t: Traducteur, lignes: list[dict], ph: Phrases) -> list[dict]:
+    sortie = []
+    for li in lignes:
+        if li["statut"] == "remplacant" and li.get("quota_reste") is not None:
+            apres = li["quota_apres"]
+            if apres < 70 * H:
+                sortie.append({"code": "QUOTA_PROCHE", "regle": "Quota de l'année", "source": "Remplaçants",
+                               "texte": f"{li['nom']} (remplaçant) : il lui restera {hm(apres)} sur son quota "
+                                        f"jusqu'au 31 décembre.", "personne": li["id"], "jour": None})
+        if li["statut"] == "remplacant" and li.get("message_rythme") in ("attention", "plafonne"):
+            sortie.append({"code": "RYTHME", "regle": "Rythme de l'année", "source": "Remplaçants",
+                           "texte": f"{li['nom']} : au rythme actuel, le quota de l'année serait dépassé avant le 31 décembre. "
+                                    f"Plafond ce mois : {hm(li['rythme'])}." if li["message_rythme"] == "plafonne" else
+                                    f"{li['nom']} : en avance sur son quota de l'année ({hm(li['quota_reste'])} restantes avant ce mois).",
+                           "personne": li["id"], "jour": None})
+        if li["statut"] == "fixe" and li.get("solde_fin", 0) >= 20 * H:
+            sortie.append({"code": "SOLDE", "regle": "Heures sup", "source": "CCT 3.10",
+                           "texte": f"{li['nom']} : solde prévu {hm(li['solde_fin'], signe=True)} à la fin du mois.",
+                           "personne": li["id"], "jour": None})
+        if li["remarques"]:
+            sortie.append({"code": "REMARQUE", "regle": "Remarque", "source": "À appliquer à la main",
+                           "texte": f"{li['nom']} : {li['remarques']}", "personne": li["id"], "jour": None})
+    return sortie
+
+
+def mail_interim(t: Traducteur, manques: list[dict]) -> str:
+    if not manques:
+        return ""
+    lignes = []
+    for x in sorted(manques, key=lambda x: (x["jour"], x["symbole"])):
+        po = next(p for p in t.postes if p.id == x["poste"])
+        js = calendar.weekday(t.m.annee, t.m.mois, x["jour"])
+        nb = f" ({x['nombre']} personnes)" if x["nombre"] > 1 else ""
+        lignes.append(f"{JOURS[js].capitalize()} {x['jour']:02d}.{t.m.mois:02d}.{t.m.annee} {po.symbole} "
+                      f"({horaire(po.debut)}-{horaire(po.fin)}){nb}")
+    return (f"Bonjour,\n\nPour {t.maison.nom}, nous aurions besoin d'intérim pour {MOIS[t.m.mois - 1]} {t.m.annee} :\n\n"
+            + "\n".join(lignes) + "\n\nMerci d'avance et belle journée.")
+
+
+def horaire(minutes: int) -> str:
+    m = minutes % 1440
+    return f"{m // 60}h{m % 60:02d}" if m % 60 else f"{m // 60}h"
+
+
+# ---------------------------------------------------------------------------------------- générer
+def duree_calcul(t: Traducteur) -> int:
+    n = len(t.personnes)
+    return int(min(config.TEMPS_MAX, max(min(25, config.TEMPS_MAX), 15 + 3.5 * n)))
+
+
+def generer(s: Session, maison: Maison, m: Mois, qui: str, garder_verrous: bool = True) -> dict:
+    t = traducteur(s, maison, m)
+    if not t.postes or not t.personnes:
+        raise ErreurMetier("Il faut au moins un poste et une personne pour générer le planning.")
+    verrous = m.verrous if garder_verrous else []
+    pb = t.probleme(m.plan, verrous)
+    depart = t.plan_vers_moteur(m.plan) if m.plan else None
+    res = appeler(maison, "creer", {"probleme": pb, "temps": duree_calcul(t), **({"depart": depart} if depart else {})})
+    if res.get("statut") != "OK":
+        return {"statut": res.get("statut"), "blocages": [blocage(b) for b in res.get("blocages", [])],
+                "avertissements": res.get("avertissements", [])}
+    avant = instantane(m)
+    plan_db = t.fusionner_details(t.plan_vers_db(res), m.plan)
+    m.plan = plan_db
+    m.etat = "brouillon"
+    m.valide_le = None
+    m.infos = {**(m.infos or {}), "duree": res.get("duree"), "niveaux": res.get("niveaux", []),
+               "genere_le": maintenant().isoformat(timespec="seconds"), "origine": "genere"}
+    noter(s, m, qui, "Planning généré", avant)
+    return {"statut": "OK", "duree": res.get("duree")}
+
+
+FAMILLES = {
+    "L7": "le repos de 11 h", "L10": "5 jours par semaine et 2 jours libres de suite",
+    "L11": "jamais 3 week-ends de suite", "M1": "les postes obligatoires", "M5": "le colloque",
+    "M7": "les week-ends par mois", "M8": "les jours d'affilée", "QUOTAS": "les répartitions entre postes",
+    "HEURES": "les heures maximum du mois", "SEMAINE": "les 50 h par semaine des remplaçants",
+    "PERSONNES": "les particularités des personnes",
+}
+
+
+def blocage(code: str) -> str:
+    return f"En relâchant « {FAMILLES.get(code, code)} », un planning devient possible."
+
+
+# ---------------------------------------------------------------------------------------- cases à la main
+def changer_case(s: Session, maison: Maison, m: Mois, qui: str, personne_id: int, jour: int,
+                 poste_id: int | None, debut: int | None = None, fin: int | None = None,
+                 pause: int | None = None, verrouiller: bool | None = None) -> dict:
+    """Met une case à la main (ou la vide). Le plan est gardé même avec une faute, qu'on affiche ; la validation reste bloquée."""
+    t = traducteur(s, maison, m)
+    plan = copy.deepcopy(m.plan or {"cases": [], "manques": []})
+    avant = instantane(m)
+    ancienne = next((c for c in plan["cases"] if c["personne"] == personne_id and c["jour"] == jour), None)
+    plan["cases"] = [c for c in plan["cases"] if not (c["personne"] == personne_id and c["jour"] == jour)]
+    libelle = ""
+    p = next(x for x in t.personnes if x.id == personne_id)
+    if poste_id is not None or (debut is not None and fin is not None):
+        po = next((x for x in t.postes if x.id == poste_id), None)
+        c = {"jour": jour, "personne": personne_id, "poste": poste_id}
+        if po:
+            c["compte"] = po.compte
+        if debut is not None and fin is not None:
+            fin_ = fin if fin > debut else fin + 1440
+            c.update({"debut": debut, "fin": fin_, "compte": max(0, fin_ - debut - (pause or 0))})
+            if po and (debut, fin_, c["compte"]) == (po.debut, po.fin, po.compte):
+                c = {"jour": jour, "personne": personne_id, "poste": poste_id, "compte": po.compte}
+        plan["cases"].append(c)
+        libelle = f"{p.nom_complet} : {po.symbole if po else 'horaire spécial'} le {jour}"
+    else:
+        libelle = f"{p.nom_complet} : jour libre le {jour}"
+    plan["cases"].sort(key=lambda c: (c["jour"], c["personne"]))
+    plan["manques"] = t.manques_calcules(plan)
+    m.plan = plan
+    if verrouiller is not None:
+        vs = [v for v in (m.verrous or []) if not (v["personne"] == personne_id and v["jour"] == jour)]
+        if verrouiller:
+            vs.append({"personne": personne_id, "jour": jour})
+        m.verrous = vs
+    if m.etat == "valide":
+        m.etat = "brouillon"
+        m.valide_le = None
+    changement = {"personne": personne_id, "jour": jour, "avant": ancienne.get("poste") if ancienne else None,
+                  "apres": poste_id}
+    noter(s, m, qui, libelle, avant, [changement] if (changement["avant"] != changement["apres"]) else [])
+    return changement
+
+
+def verrouiller(m: Mois, cles: list[dict], valeur: bool):
+    vs = {(v["personne"], v["jour"]) for v in (m.verrous or [])}
+    for c in cles:
+        k = (c["personne"], c["jour"])
+        if valeur:
+            vs.add(k)
+        else:
+            vs.discard(k)
+    m.verrous = [{"personne": a, "jour": b} for a, b in sorted(vs)]
+
+
+def essayer_case(s: Session, maison: Maison, m: Mois, personne_id: int, jour: int, poste_id: int | None) -> dict:
+    """Dit tout de suite si un changement est permis, et sinon quelle règle bloque, sans rien enregistrer."""
+    t = traducteur(s, maison, m)
+    ph = Phrases(t)
+    plan = copy.deepcopy(m.plan or {"cases": [], "manques": []})
+    res_avant, _ = controle(t, plan)
+    plan["cases"] = [c for c in plan["cases"] if not (c["personne"] == personne_id and c["jour"] == jour)]
+    if poste_id is not None:
+        po = next(x for x in t.postes if x.id == poste_id)
+        plan["cases"].append({"jour": jour, "personne": personne_id, "poste": poste_id, "compte": po.compte})
+    res, _ = controle(t, plan)
+    cle = lambda f: (f["code"], f.get("personne"), f.get("jour"), f.get("detail"))      # noqa: E731
+    deja = {cle(f) for f in res_avant["fautes"]}
+    nouvelles = [ph.faute(f) for f in res["fautes"] if cle(f) not in deja and f["code"] != "M1"]
+    return {"permis": not nouvelles, "fautes": nouvelles}
+
+
+# ---------------------------------------------------------------------------------------- modifications
+def _semaine_de(t: Traducteur, jour: int) -> int:
+    wd1 = calendar.weekday(t.m.annee, t.m.mois, 1)
+    return (wd1 + jour - 1) // 7
+
+
+def proposer(s: Session, maison: Maison, m: Mois, genre: str, donnees: dict) -> dict:
+    """
+    Applique la modification à une copie du mois et cherche les 3 meilleures réparations.
+    Rien n'est enregistré : la personne qui planifie choisit ensuite une solution.
+    """
+    if not m.plan:
+        raise ErreurMetier("Ce mois n'a pas encore de planning : générez-le d'abord.")
+    copie = Mois(id=m.id, maison_id=m.maison_id, annee=m.annee, mois=m.mois, a_faire_100=m.a_faire_100,
+                 saisies=copy.deepcopy(m.saisies or {}), exceptions=copy.deepcopy(m.exceptions or []),
+                 plan=copy.deepcopy(m.plan), verrous=copy.deepcopy(m.verrous or []), infos={}, etat=m.etat)
+    t0 = traducteur(s, maison, m)
+    titre, touchees = appliquer_modification(t0, copie, genre, donnees)
+    t = traducteur(s, maison, copie)
+    ph = Phrases(t)
+    pb = t.probleme(copie.plan, copie.verrous)
+    plan_avant = t.plan_vers_moteur(copie.plan)
+    solutions = appeler(maison, "reparer", {"probleme": pb, "plan": plan_avant, "solutions": 3, "temps": 9,
+                                            "max_changements": donnees.get("max_changements", 6)}, delai=60)
+    res_avant, _ = controle(t0, m.plan)
+    compteurs_avant = res_avant["compteurs"]
+    sorties = []
+    for i, sol in enumerate(solutions):
+        plan_db = t.fusionner_details(t.plan_vers_db(sol), copie.plan)
+        res, _ = controle(t, plan_db)
+        changements = []
+        for ch in sol.get("changements", []):
+            p = t.pers_de[ch["personne"]]
+            changements.append({"personne": p.id, "nom": p.nom_complet, "jour": ch["jour"],
+                                "date": ph.date(ch["jour"], court=True),
+                                "avant": ph.poste(ch["avant"]) if ch["avant"] is not None else None,
+                                "apres": ph.poste(ch["apres"]) if ch["apres"] is not None else None})
+        # cases retirées d'office (absent) : elles sont dans le plan d'avant, pas dans le nouveau
+        effets = effets_heures(t, compteurs_avant, res["compteurs"], {c["personne"] for c in changements})
+        sorties.append({"rang": i + 1, "changements": changements, "interim": sol.get("interim", 0),
+                        "manques": [{**x, "symbole": ph.poste(t.num_poste[x["poste"]]), "date": ph.date(x["jour"], court=True)}
+                                    for x in plan_db["manques"] if x["jour"] in touchees or not touchees],
+                        "fautes": len(res["fautes"]), "effets": effets, "plan": plan_db,
+                        "optimal": sol.get("optimal", False), "duree": sol.get("duree")})
+    return {"titre": titre, "genre": genre, "donnees": donnees, "solutions": sorties,
+            "saisies": copie.saisies, "exceptions": copie.exceptions, "verrous": copie.verrous,
+            "cases_retirees": donnees.get("_retirees", [])}
+
+
+def effets_heures(t: Traducteur, avant: dict, apres: dict, ids: set[int]) -> list[dict]:
+    sortie = []
+    for pid in sorted(ids):
+        n = t.num_pers[pid]
+        p = t.pers_de[n]
+        a = (avant.get(n) or avant.get(str(n)) or {}).get("minutes", 0)
+        b = (apres.get(n) or apres.get(str(n)) or {}).get("minutes", 0)
+        o = t.objectifs[pid]
+        e = {"personne": pid, "nom": p.nom_complet, "statut": p.statut, "taux": p.taux, "avant": a, "apres": b,
+             "du": o.du, "cible": o.cible}
+        if p.statut == "remplacant":
+            sem_b = (apres.get(n) or apres.get(str(n)) or {}).get("minutes_semaine", {})
+            e["semaine_max"] = max(sem_b.values(), default=0)
+            e["quota_apres"] = (o.quota_reste or 0) - b
+            e["volume"] = p.volume_mois
+        sortie.append(e)
+    return sortie
+
+
+def appliquer_modification(t: Traducteur, m: Mois, genre: str, d: dict) -> tuple[str, set[int]]:
+    """Change la copie du mois selon la modification. Rend le titre et les jours touchés."""
+    ph = Phrases(t)
+    jours = sorted({int(x) for x in d.get("jours", [])})
+    if not jours:
+        raise ErreurMetier("Choisissez au moins un jour.")
+    if genre == "absent":
+        pid = int(d["personne"])
+        p = next(x for x in t.personnes if x.id == pid)
+        sa = dict((m.saisies or {}).get(str(pid), {}))
+        credit = 0
+        retirees = []
+        gardees = []
+        for c in m.plan["cases"]:
+            if c["personne"] == pid and c["jour"] in jours:
+                credit += c.get("compte", 0)
+                retirees.append({"jour": c["jour"], "poste": c.get("poste")})
+            else:
+                gardees.append(c)
+        m.plan = {**m.plan, "cases": gardees}
+        m.verrous = [v for v in (m.verrous or []) if not (v["personne"] == pid and v["jour"] in jours)]
+        sa["arrets"] = sorted(set(sa.get("arrets", [])) | set(jours))
+        sa["credit_absent"] = int(sa.get("credit_absent", 0)) + credit       # M13 : heures prévues comptées faites
+        sa["requis"] = [r for r in sa.get("requis", []) if int(r["jour"]) not in jours]
+        m.saisies = {**(m.saisies or {}), str(pid): sa}
+        d["_retirees"] = [{**r, "symbole": next((x.symbole for x in t.postes if x.id == r["poste"]), "?"),
+                           "date": ph.date(r["jour"], court=True)} for r in retirees]
+        return f"Absent : {p.nom_complet}, {texte_jours(ph, jours)}", set(jours)
+    if genre == "besoin":
+        poste_id, nombre = int(d["poste"]), int(d["nombre"])
+        po = next(x for x in t.postes if x.id == poste_id)
+        ex = [e for e in (m.exceptions or []) if not (e.get("genre", "besoin") == "besoin" and e["poste"] == poste_id
+                                                       and e["jour"] in jours)]
+        for j in jours:
+            ex.append({"genre": "besoin", "poste": poste_id, "jour": j, "nombre": nombre})
+        m.exceptions = ex
+        # Si le besoin baisse, les personnes en trop sur ce poste sont libérées (le moteur décide qui).
+        for j in jours:
+            sur = [c for c in m.plan["cases"] if c["jour"] == j and c.get("poste") == poste_id]
+            for c in sur[nombre:]:
+                m.plan["cases"].remove(c)
+        quoi = "personne" if nombre == 0 else f"{nombre} personne{'s' if nombre > 1 else ''}"
+        return f"Changement de besoin : {po.symbole}, {quoi}, {texte_jours(ph, jours)}", set(jours)
+    if genre == "presence":
+        jour = jours[0]
+        if d.get("personne"):
+            pid = int(d["personne"])
+            p = next(x for x in t.personnes if x.id == pid)
+            sa = dict((m.saisies or {}).get(str(pid), {}))
+            postes = [int(x) for x in d.get("postes", [])]
+            sa["requis"] = [r for r in sa.get("requis", []) if int(r["jour"]) != jour] + [{"jour": jour, "postes": postes}]
+            m.saisies = {**(m.saisies or {}), str(pid): sa}
+            return f"Présence requise : {p.nom_complet}, {ph.date(jour)}", {jour}
+        poste_id = int(d["poste"])
+        po = next(x for x in t.postes if x.id == poste_id)
+        if not any(poste_id in (x.referent or []) for x in t.personnes):
+            raise ErreurMetier(f"Personne n'est encore référent(e) de {po.symbole} : cochez-le dans la fiche de l'équipe.")
+        m.exceptions = [e for e in (m.exceptions or []) if not (e.get("genre") == "reserve" and e["poste"] == poste_id
+                                                                 and e["jour"] == jour)]
+        m.exceptions.append({"genre": "reserve", "poste": poste_id, "jour": jour})
+        return f"Présence requise : une personne de référence de {po.symbole}, {ph.date(jour)}", {jour}
+    raise ErreurMetier("Modification inconnue.")
+
+
+def texte_jours(ph: Phrases, jours: list[int]) -> str:
+    if len(jours) == 1:
+        return ph.date(jours[0])
+    if jours == list(range(jours[0], jours[-1] + 1)):
+        return f"du {ph.date(jours[0])} au {ph.date(jours[-1])}"
+    return ", ".join(ph.date(j, court=True) for j in jours)
+
+
+def valider_solution(s: Session, maison: Maison, m: Mois, qui: str, proposition: dict, rang: int) -> dict:
+    sol = next((x for x in proposition["solutions"] if x["rang"] == rang), None)
+    if sol is None:
+        raise ErreurMetier("Solution introuvable.")
+    avant = instantane(m)
+    ancien_plan = m.plan
+    m.saisies, m.exceptions, m.verrous = proposition["saisies"], proposition["exceptions"], proposition["verrous"]
+    m.plan = sol["plan"]
+    if m.etat == "valide":
+        m.etat = "brouillon"
+        m.valide_le = None
+    liste = liste_tipee(s, maison, m, ancien_plan, m.plan)
+    noter(s, m, qui, proposition["titre"], avant, liste["changements"])
+    return liste
+
+
+# ---------------------------------------------------------------------------------------- tipee
+def liste_tipee(s: Session, maison: Maison, m: Mois, plan_avant: dict | None, plan_apres: dict) -> dict:
+    """Les cases à changer dans tipee, et seulement celles-là, avec un message prêt pour chaque personne."""
+    t = traducteur(s, maison, m)
+    ph = Phrases(t)
+    a = {(c["personne"], c["jour"]): c for c in (plan_avant or {}).get("cases", [])}
+    b = {(c["personne"], c["jour"]): c for c in plan_apres.get("cases", [])}
+    changements = []
+    for cle in sorted(set(a) | set(b), key=lambda k: (k[1], k[0])):
+        ca, cb = a.get(cle), b.get(cle)
+        if ca and cb and ca.get("poste") == cb.get("poste") and ca.get("compte") == cb.get("compte"):
+            continue
+        pid, jour = cle
+        p = next((x for x in maison.personnes if x.id == pid), None)
+        if p is None:
+            continue
+        sym = lambda c: next((x.symbole for x in t.postes if x.id == c.get("poste")), "horaire spécial") if c else None  # noqa: E731
+        changements.append({"personne": pid, "nom": p.nom_complet, "prenom": p.prenom, "jour": jour,
+                            "date": ph.date(jour, court=True), "avant": sym(ca), "apres": sym(cb),
+                            "horaire": horaire_case(t, cb) if cb else None})
+    messages = []
+    for pid in sorted({c["personne"] for c in changements}):
+        mes = [c for c in changements if c["personne"] == pid]
+        p = next(x for x in maison.personnes if x.id == pid)
+        demandes = [f"{c['apres']} le {ph.date(c['jour'])}, {c['horaire']}" for c in mes if c["apres"]]
+        liberes = [ph.date(c["jour"]) for c in mes if not c["apres"]]
+        texte = f"Bonjour {p.prenom},"
+        if demandes:
+            texte += " peux-tu faire " + " et ".join(demandes) + " ?"
+        if liberes:
+            texte += (" tu es libéré(e) le " if not demandes else " Tu es libéré(e) en échange le ") + " et le ".join(liberes) + "."
+        texte += " Merci !"
+        messages.append({"personne": pid, "nom": p.nom_complet, "texte": texte})
+    return {"changements": changements, "messages": messages}
+
+
+def horaire_case(t: Traducteur, c: dict) -> str:
+    deb, fin, _ = t.horaire_case(c)
+    return f"{horaire(deb)}-{horaire(fin)}"
+
+
+# ---------------------------------------------------------------------------------------- valider le mois
+def valider_mois(s: Session, maison: Maison, m: Mois, qui: str) -> dict:
+    if not m.plan:
+        raise ErreurMetier("Il n'y a pas encore de planning à valider.")
+    t = traducteur(s, maison, m)
+    res, _ = controle(t, m.plan)
+    if res["fautes"]:
+        raise ErreurMetier(f"Le planning a encore {len(res['fautes'])} faute(s) : il ne peut pas être validé.")
+    avant = instantane(m)
+    m.etat = "valide"
+    m.valide_le = maintenant()
+    noter(s, m, qui, "Planning validé", avant)
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------------------------------- pourquoi
+def pourquoi(s: Session, maison: Maison, m: Mois, jour: int, personne_id: int | None = None,
+             poste_id: int | None = None) -> dict:
+    t = traducteur(s, maison, m)
+    ph = Phrases(t)
+    plan = m.plan or {"cases": [], "manques": []}
+    if personne_id is not None:
+        p = next(x for x in t.personnes if x.id == personne_id)
+        c = next((x for x in plan["cases"] if x["personne"] == personne_id and x["jour"] == jour), None)
+        o = t.objectifs[personne_id]
+        res, _ = controle(t, plan)
+        n = t.num_pers[personne_id]
+        minutes = (res["compteurs"].get(n) or res["compteurs"].get(str(n)) or {}).get("minutes", 0)
+        sa = saisie(m, p)
+        bloque = any(v["personne"] == personne_id and v["jour"] == jour for v in (m.verrous or []))
+        if c is None:
+            if jour in sa.get("vacances", []):
+                return {"texte": f"{p.nom_complet} est en vacances le {ph.date(jour)}."}
+            if jour in sa.get("arrets", []) or jour in sa.get("absences", []):
+                return {"texte": f"{p.nom_complet} est absent(e) le {ph.date(jour)}."}
+            raisons = []
+            prec = next((x for x in plan["cases"] if x["personne"] == personne_id and x["jour"] == jour - 1), None)
+            if minutes >= o.maximum - 8 * H:
+                raisons.append(f"{hm(minutes)} prévues sur un maximum de {hm(o.maximum)}")
+            if prec:
+                raisons.append("la veille travaillée")
+            return {"texte": f"{p.nom_complet} est libre le {ph.date(jour)}"
+                             + (f" ({', '.join(raisons)})." if raisons else ".")}
+        po = next((x for x in t.postes if x.id == c.get("poste")), None)
+        morceaux = []
+        if bloque:
+            morceaux.append("la case est bloquée à la main")
+        if po:
+            morceaux.append(f"{p.prenom} sait faire {po.symbole}")
+        if p.statut == "fixe" and o.du is not None:
+            morceaux.append(f"{hm(minutes)} prévues pour un objectif de {hm(o.cible)} (dû {hm(o.du)})")
+        else:
+            morceaux.append(f"{hm(minutes)} prévues pour un volume habituel de {hm(p.volume_mois)}")
+        prec = next((x for x in plan["cases"] if x["personne"] == personne_id and x["jour"] == jour - 1), None)
+        if prec:
+            _, fin_v, _ = t.horaire_case(prec)
+            deb, _, _ = t.horaire_case(c)
+            morceaux.append(f"{hm(1440 + deb - fin_v)} de repos depuis la veille")
+        else:
+            morceaux.append("repos la veille")
+        if po and personne_id and po.id in (p.referent or []):
+            morceaux.append(f"{p.prenom} est une personne de référence de {po.symbole}")
+        return {"texte": f"{p.nom_complet} est sur {po.symbole if po else 'un horaire spécial'} le {ph.date(jour)} : "
+                         + ", ".join(morceaux) + "."}
+    # case à remplacer
+    if poste_id not in t.besoin_de_poste:
+        return {"texte": "Ce poste n'a pas de besoin ce jour-là."}
+    pb = t.probleme(plan)
+    plan_n = t.plan_vers_moteur({**plan, "manques": t.manques_calcules(plan)})
+    res = appeler(maison, "pourquoi", {"probleme": pb, "plan": plan_n, "jour": jour, "besoin": t.besoin_de_poste[poste_id]})
+    po = next(x for x in t.postes if x.id == poste_id)
+    lignes = []
+    for r in res:
+        p = t.pers_de[r["personne"]]
+        if po.id not in (p.postes or []):
+            continue
+        codes = r.get("raisons", [])
+        if not codes:
+            lignes.append({"personne": p.id, "nom": p.nom_complet, "raison": "pourrait le tenir (le moteur a préféré "
+                           "garder une règle plus haute dans l'ordre des priorités)", "libre": True})
+            continue
+        if codes == ["DEJA_EN_POSTE"]:
+            raison = f"déjà sur {ph.poste(r['poste_tenu'])} ce jour-là"
+        else:
+            raison = ", ".join(ph.raison_courte(c, r.get("details", [])) for c in codes)
+        lignes.append({"personne": p.id, "nom": p.nom_complet, "raison": raison, "libre": False})
+    texte = (f"{po.symbole} le {ph.date(jour)} est à remplacer : personne de disponible ne peut le tenir sans "
+             f"enfreindre une règle." if not any(x["libre"] for x in lignes)
+             else f"{po.symbole} le {ph.date(jour)} est à remplacer.")
+    return {"texte": texte, "personnes": lignes}
