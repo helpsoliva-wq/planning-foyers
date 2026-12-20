@@ -47,7 +47,7 @@ export default function EtapePostes({ onSuivant, onRetour }: { onSuivant?: () =>
           <thead>
             <tr>
               <th>Symbole</th><th>Description</th><th>Début</th><th>Fin</th><th>Pause</th><th className="r">Heures</th><th>Type</th>
-              <th>Il en faut (lu → di, férié)</th><th>Intérim</th><th />
+              <th>Il en faut (lu → di, férié)</th><th>Intérim, et si absent</th><th />
             </tr>
           </thead>
           <tbody>
@@ -93,11 +93,17 @@ export default function EtapePostes({ onSuivant, onRetour }: { onSuivant?: () =>
                     </div>
                   </td>
                   <td>
-                    <select className="input input-sm" value={p.interim} onChange={(e) => maj(i, { interim: e.target.value as Poste["interim"] })}>
-                      <option value="permis">Permis</option>
-                      <option value="jamais">Jamais</option>
-                      <option value="vide_permis">Peut rester vide</option>
-                    </select>
+                    <div className="col gap-4">
+                      <select className="input input-sm" value={p.interim} onChange={(e) => maj(i, { interim: e.target.value as Poste["interim"] })}>
+                        <option value="permis">Permis</option>
+                        <option value="jamais">Jamais</option>
+                        <option value="vide_permis">Peut rester vide</option>
+                      </select>
+                      <select className="input input-sm" title="Quand la personne prévue est absente" value={(p.remplace ?? p.type !== "court") ? "oui" : "non"} onChange={(e) => maj(i, { remplace: e.target.value === "oui" })}>
+                        <option value="oui">Absent : on remplace</option>
+                        <option value="non">Absent : reste vide</option>
+                      </select>
+                    </div>
                   </td>
                   <td><button className="btn btn-ghost icon-btn btn-sm" title="Retirer" onClick={() => setPostes((l) => l.filter((_, k) => k !== i))}><Trash2 size={15} /></button></td>
                 </tr>
@@ -110,7 +116,7 @@ export default function EtapePostes({ onSuivant, onRetour }: { onSuivant?: () =>
         {erreur && <Alerte type="danger">{erreur}</Alerte>}
         <div className="row">
           <Bouton icone={<Plus size={16} />} onClick={() => setPostes((l) => [...l, nouveau(l.length)])}>Ajouter un poste</Bouton>
-          <span className="muted small">« Jamais » : un poste qu'on ne confie jamais à l'intérim (il est couvert avant tout le reste). « Peut rester vide » : un renfort ou une journée d'admin.</span>
+          <span className="muted small">« Jamais » : un poste qu'on ne confie jamais à l'intérim (il est couvert avant tout le reste). « Peut rester vide » : un renfort ou une journée d'admin. « Absent : reste vide » : si la personne est absente, on ne la remplace pas sur ce poste (VOD, admin, colloque).</span>
           <div className="grow" />
           {onRetour && <Bouton onClick={onRetour}>Retour</Bouton>}
           <Bouton variante="primary" chargement={charge} onClick={enregistrer}>{onSuivant ? "Suivant" : "Enregistrer"}</Bouton>

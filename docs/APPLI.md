@@ -36,6 +36,13 @@ Pour travailler sur les pages (il faut Node) : `cd web && npm install && npm run
 | `web/` | Les pages (React + TypeScript), construites dans `web/dist` et servies par le serveur de l'appli. |
 | `tests/test_appli.py` | Les essais de bout en bout, dont « aucun nom n'est jamais envoyé au calcul ». |
 
+## Quand quelqu'un est absent
+
+- Chaque poste a un réglage « Absent : on remplace » ou « Absent : reste vide » (écran « Les postes »). Sans réglage, une « Journée courte » (VOD, admin, colloque) ne se remplace pas, un accompagnement et une nuit se remplacent.
+- Pour un poste qui ne se remplace pas, l'appli note qu'il faut une personne de moins ce jour-là : personne n'est déplacé, pas d'intérim.
+- Pour les autres cases, le moteur prend d'abord un remplaçant (`remplacants_dabord`). Un fixe n'est déplacé que si aucun remplaçant ne peut. L'intérim reste le dernier recours.
+- Une base créée avant ce réglage reçoit la nouvelle colonne toute seule au démarrage (`base.mettre_a_niveau`), sans rien perdre.
+
 ## Réglages (variables d'environnement)
 
 | Variable | Sens | Par défaut |

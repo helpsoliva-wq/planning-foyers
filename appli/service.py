@@ -137,7 +137,8 @@ def etat(s: Session, maison: Maison, m: Mois) -> dict:
         "jours": jours_du_mois(t),
         "feries": [{"jour": d, "nom": n} for d, n in sorted(t.feries.items())],
         "postes": [{"id": po.id, "symbole": po.symbole, "couleur": po.couleur, "debut": po.debut, "fin": po.fin,
-                    "compte": po.compte, "type": po.type, "interim": po.interim} for po in t.postes],
+                    "compte": po.compte, "type": po.type, "interim": po.interim,
+                    "se_remplace": po.se_remplace} for po in t.postes],
         "besoins": {str(po.id): {str(d): t.nombre_voulu(po, d) for d in range(1, t.nd + 1)} for po in t.postes},
         "lignes": lignes,
         "cases": plan_db["cases"],
@@ -333,8 +334,10 @@ def proposer(s: Session, maison: Maison, m: Mois, genre: str, donnees: dict) -> 
     ph = Phrases(t)
     pb = t.probleme(copie.plan, copie.verrous)
     plan_avant = t.plan_vers_moteur(copie.plan)
+    # Les remplaçants d'abord : un fixe n'est déplacé que si aucun remplaçant ne peut (demande de Momo, 20/12/2026).
     solutions = appeler(maison, "reparer", {"probleme": pb, "plan": plan_avant, "solutions": 3, "temps": 9,
-                                            "max_changements": donnees.get("max_changements", 6)}, delai=60)
+                                            "max_changements": donnees.get("max_changements", 6),
+                                            "remplacants_dabord": True}, delai=60)
     res_avant, _ = controle(t0, m.plan)
     compteurs_avant = res_avant["compteurs"]
     sorties = []
@@ -399,6 +402,21 @@ def appliquer_modification(t: Traducteur, m: Mois, genre: str, d: dict) -> tuple
             else:
                 gardees.append(c)
         m.plan = {**m.plan, "cases": gardees}
+        # Un poste qui « ne se remplace pas » (VOD, admin, colloque) : ce jour-là il en faut un de moins,
+        # donc personne n'est déplacé pour le tenir et il n'apparaît pas en intérim.
+        par_id = {x.id: x for x in t.postes}
+        exceptions = list(m.exceptions or [])
+        for r in retirees:
+            po = par_id.get(r["poste"])
+            r["remplace"] = bool(po.se_remplace) if po is not None else True
+            if po is None or r["remplace"]:
+                continue
+            voulu = t.nombre_voulu(po, r["jour"])
+            if voulu > 0:
+                exceptions = [e for e in exceptions if not (e.get("genre", "besoin") == "besoin"
+                                                            and e.get("poste") == po.id and e.get("jour") == r["jour"])]
+                exceptions.append({"genre": "besoin", "poste": po.id, "jour": r["jour"], "nombre": voulu - 1})
+        m.exceptions = exceptions
         m.verrous = [v for v in (m.verrous or []) if not (v["personne"] == pid and v["jour"] in jours)]
         sa["arrets"] = sorted(set(sa.get("arrets", [])) | set(jours))
         sa["credit_absent"] = int(sa.get("credit_absent", 0)) + credit       # M13 : heures prévues comptées faites

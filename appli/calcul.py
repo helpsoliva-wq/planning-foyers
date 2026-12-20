@@ -19,7 +19,8 @@ def _local(action: str, message: dict) -> object:
     if action == "reparer":
         return moteur.reparer(pb, message["plan"], solutions=message.get("solutions", 3),
                               max_changements=message.get("max_changements", 6),
-                              temps=message.get("temps", 9), coeurs=config.COEURS)
+                              temps=message.get("temps", 9), coeurs=config.COEURS,
+                              remplacants_dabord=bool(message.get("remplacants_dabord", False)))
     if action == "controler":
         return controle.controler(pb, message["plan"])
     if action == "pourquoi":

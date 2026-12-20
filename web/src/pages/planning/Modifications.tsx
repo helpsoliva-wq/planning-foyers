@@ -188,12 +188,20 @@ export default function Modification({ genre, e, base, onFermer, onEtat }: { gen
 }
 
 function Solutions({ p, onValider }: { p: Proposition; onValider: (rang: number) => void }) {
+  const aRemplacer = p.cases_retirees.filter((c) => c.remplace !== false);
+  const pasRemplacees = p.cases_retirees.filter((c) => c.remplace === false);
   if (!p.solutions.length) return <Alerte type="warn">L'appli n'a pas trouvé de solution qui respecte toutes les règles. Essayez avec moins de jours, ou changez la case à la main dans la grille.</Alerte>;
   return (
     <div className="col gap-12">
       <div className="row-wrap"><h3 className="grow">{p.titre}</h3></div>
-      {p.cases_retirees.length > 0 && (
-        <div className="small muted">{p.cases_retirees.length} case(s) à couvrir : {p.cases_retirees.map((c) => `${c.date} ${c.symbole}`).join(" · ")}</div>
+      {aRemplacer.length > 0 && (
+        <div className="small muted">{aRemplacer.length} case(s) à remplacer : {aRemplacer.map((c) => `${c.date} ${c.symbole}`).join(" · ")}</div>
+      )}
+      {pasRemplacees.length > 0 && (
+        <div className="small muted">{pasRemplacees.length} case(s) qu'on ne remplace pas, elles restent vides : {pasRemplacees.map((c) => `${c.date} ${c.symbole}`).join(" · ")}</div>
+      )}
+      {p.genre === "absent" && aRemplacer.length > 0 && (
+        <div className="small muted">L'appli prend d'abord un remplaçant. Elle ne déplace un fixe que si aucun remplaçant ne peut.</div>
       )}
       {p.solutions.map((s) => (
         <div key={s.rang} className={classes("solution", s.rang === 1 && "conseillee")}>

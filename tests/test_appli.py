@@ -150,6 +150,59 @@ def test_absent_trois_solutions(client, maison):
     assert any(x["personne"] == c["personne"] and x["jour"] == 15 for x in e3["cases"])
 
 
+def test_absent_sur_un_poste_qu_on_ne_remplace_pas(client, maison):
+    """Une journée courte (admin) d'un absent reste vide : personne n'y est déplacé, pas d'intérim non plus."""
+    mid = maison["id"]
+    e = client.get(f"/api/maisons/{mid}/mois/2027/2").json()
+    adm = next(p for p in e["postes"] if p["symbole"] == "Adm")
+    assert adm["se_remplace"] is False                                  # une journée courte, par défaut
+    assert all(p["se_remplace"] for p in e["postes"] if p["symbole"] != "Adm")
+    c = next(c for c in e["cases"] if c["poste"] == adm["id"] and c["jour"] >= 8)
+    tid = client.post(f"/api/maisons/{mid}/mois/2027/2/proposer",
+                      json={"genre": "absent", "donnees": {"personne": c["personne"], "jours": [c["jour"]]}}).json()["travail"]
+    r = attendre(client, tid, 60)
+    assert r["etat"] == "fini", r
+    assert [x["remplace"] for x in r["resultat"]["cases_retirees"]] == [False]
+    sols = r["resultat"]["solutions"]
+    assert sols and sols[0]["fautes"] == 0
+    assert sols[0]["changements"] == []                                 # rien à déplacer : la case reste vide
+    e2 = client.post(f"/api/maisons/{mid}/mois/2027/2/appliquer", json={"travail": tid, "rang": 1}).json()
+    assert e2["fautes"] == []
+    assert not [x for x in e2["cases"] if x["poste"] == adm["id"] and x["jour"] == c["jour"]]
+    assert not [x for x in e2["manques"] if x["jour"] == c["jour"] and x["poste"] == adm["id"]]
+    assert e2["besoins"][str(adm["id"])][str(c["jour"])] == 0
+    h = client.get(f"/api/maisons/{mid}/mois/2027/2/historique").json()
+    e3 = client.post(f"/api/maisons/{mid}/mois/2027/2/historique/{h[0]['id']}/annuler").json()
+    assert e3["besoins"][str(adm["id"])][str(c["jour"])] == 1
+    assert any(x["personne"] == c["personne"] and x["jour"] == c["jour"] for x in e3["cases"])
+
+
+def test_reglage_se_remplace_par_poste(client, maison):
+    mid = maison["id"]
+    m = client.get(f"/api/maisons/{mid}").json()
+    assert all(p["remplace"] is None for p in m["postes"])              # pas réglé : selon le type du poste
+    postes = [{**p, "remplace": True} if p["symbole"] == "Adm" else p for p in m["postes"]]
+    m2 = client.put(f"/api/maisons/{mid}/postes", json=postes).json()
+    assert next(p for p in m2["postes"] if p["symbole"] == "Adm")["remplace"] is True
+    e = client.get(f"/api/maisons/{mid}/mois/2027/2").json()
+    assert next(p for p in e["postes"] if p["symbole"] == "Adm")["se_remplace"] is True
+    m3 = client.put(f"/api/maisons/{mid}/postes", json=m["postes"]).json()
+    assert next(p for p in m3["postes"] if p["symbole"] == "Adm")["remplace"] is None
+
+
+def test_base_plus_ancienne_mise_a_niveau(tmp_path):
+    """Une base créée avant le réglage « se remplace » reçoit la colonne au démarrage, sans rien perdre."""
+    from sqlalchemy import create_engine, inspect, text
+    moteur = create_engine(f"sqlite:///{tmp_path / 'ancienne.db'}")
+    base.Base.metadata.create_all(moteur)
+    with moteur.begin() as cx:
+        cx.execute(text("ALTER TABLE postes DROP COLUMN remplace"))
+    assert "remplace" not in {c["name"] for c in inspect(moteur).get_columns("postes")}
+    assert base.mettre_a_niveau(moteur) == ["postes.remplace"]
+    assert "remplace" in {c["name"] for c in inspect(moteur).get_columns("postes")}
+    assert base.mettre_a_niveau(moteur) == []
+
+
 def test_pourquoi(client, maison):
     mid = maison["id"]
     e = client.get(f"/api/maisons/{mid}/mois/2027/2").json()

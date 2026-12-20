@@ -15,6 +15,7 @@ from __future__ import annotations
 CLES_PERMISES = frozenset({
     # l'enveloppe
     "probleme", "plan", "depart", "temps", "solutions", "max_changements", "jour", "jours", "besoin", "personne",
+    "remplacants_dabord",
     # le problème
     "format", "annee", "mois", "feries", "postes", "besoins", "personnes", "maison", "priorites",
     "presences", "reserves",

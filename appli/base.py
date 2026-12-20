@@ -94,7 +94,13 @@ class Poste(Base):
     interim: Mapped[str] = mapped_column(String(20), default="permis")        # permis | jamais | vide_permis
     couleur: Mapped[str] = mapped_column(String(10), default="")
     actif: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Quand la personne prévue est absente : remplace-t-on ce poste ? Vide = selon le type (une journée courte non).
+    remplace: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
     maison: Mapped[Maison] = relationship(back_populates="postes")
+
+    @property
+    def se_remplace(self) -> bool:
+        return self.type != "court" if self.remplace is None else bool(self.remplace)
 
     @property
     def compte(self) -> int:
@@ -180,6 +186,24 @@ _moteur = None
 _fabrique = None
 
 
+def mettre_a_niveau(moteur) -> list[str]:
+    """Ajoute à une base déjà en place les colonnes apparues depuis (toujours facultatives). Rien n'est retiré."""
+    from sqlalchemy import inspect, text
+    ajoutees = []
+    lecteur = inspect(moteur)
+    with moteur.begin() as cx:
+        for table in Base.metadata.sorted_tables:
+            if not lecteur.has_table(table.name):
+                continue
+            presentes = {c["name"] for c in lecteur.get_columns(table.name)}
+            for col in table.columns:
+                if col.name not in presentes and col.nullable:
+                    genre = col.type.compile(dialect=moteur.dialect)
+                    cx.execute(text(f'ALTER TABLE {table.name} ADD COLUMN {col.name} {genre}'))
+                    ajoutees.append(f"{table.name}.{col.name}")
+    return ajoutees
+
+
 def initialiser(url: Optional[str] = None):
     """Crée (si besoin) la base et rend la fabrique de sessions."""
     global _moteur, _fabrique
@@ -189,6 +213,7 @@ def initialiser(url: Optional[str] = None):
     args = {"check_same_thread": False} if url.startswith("sqlite") else {}
     _moteur = create_engine(url, connect_args=args)
     Base.metadata.create_all(_moteur)
+    mettre_a_niveau(_moteur)
     _fabrique = sessionmaker(bind=_moteur, expire_on_commit=False)
     return _fabrique
 

@@ -11,6 +11,7 @@ export type Poste = {
   besoin_ferie: number | null;
   interim: "permis" | "jamais" | "vide_permis";
   couleur: string;
+  remplace?: boolean | null;   // quand la personne est absente ; vide = selon le type (une journée courte : non)
 };
 
 export type Preferences = {
@@ -137,7 +138,7 @@ export type Ligne = {
   rythme?: number | null;
 };
 
-export type PosteMois = { id: number; symbole: string; couleur: string; debut: number; fin: number; compte: number; type: string; interim: string };
+export type PosteMois = { id: number; symbole: string; couleur: string; debut: number; fin: number; compte: number; type: string; interim: string; se_remplace?: boolean };
 
 export type EtatMois = {
   mois: {
@@ -204,5 +205,5 @@ export type Proposition = {
   titre: string;
   genre: string;
   solutions: Solution[];
-  cases_retirees: { jour: number; poste: number | null; symbole: string; date: string }[];
+  cases_retirees: { jour: number; poste: number | null; symbole: string; date: string; remplace?: boolean }[];
 };

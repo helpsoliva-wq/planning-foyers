@@ -198,7 +198,7 @@ def vue_maison(m: Maison) -> dict:
 def vue_poste(p: Poste) -> dict:
     return {"id": p.id, "symbole": p.symbole, "description": p.description, "debut": p.debut, "fin": p.fin,
             "pause": p.pause, "compte": p.compte, "type": p.type, "besoin": p.besoin, "besoin_ferie": p.besoin_ferie,
-            "interim": p.interim, "couleur": p.couleur}
+            "interim": p.interim, "couleur": p.couleur, "remplace": p.remplace}
 
 
 def vue_personne(p: Personne) -> dict:
@@ -282,6 +282,7 @@ def changer_postes(mid: int, d: list[dict] = Body(...), u: Utilisateur = Depends
         p.besoin_ferie = None if x.get("besoin_ferie") in (None, "") else max(0, _entier(x.get("besoin_ferie")))
         p.interim = x.get("interim") if x.get("interim") in ("permis", "jamais", "vide_permis") else "permis"
         p.couleur = x.get("couleur") or COULEURS[i % len(COULEURS)]
+        p.remplace = x.get("remplace") if isinstance(x.get("remplace"), bool) else None     # vide = selon le type
         p.actif = True
         if p.id is None:
             s.add(p)
