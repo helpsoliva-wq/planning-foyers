@@ -20,7 +20,6 @@ export function EtapeMaison({ onSuivant }: { onSuivant?: () => void }) {
   const [jourEmp, setJourEmp] = useState(maison.jour_employeur ?? "");
   const [premier, setPremier] = useState(maison.premier_mois);
   const [charge, setCharge] = useState(false);
-  const an = Number((premier || "").slice(0, 4)) || new Date().getFullYear();
 
   async function enregistrer() {
     if (jourEmp) {
@@ -39,13 +38,12 @@ export function EtapeMaison({ onSuivant }: { onSuivant?: () => void }) {
     setCharge(false);
   }
 
-  const feries = maison.feries.filter((f) => f.date.startsWith(String(an)));
   return (
-    <div className="grid-2" style={{ alignItems: "start" }}>
+    <div style={{ maxWidth: 720 }}>
       <Carte titre="La maison">
         <div className="col gap-16">
           <Champ label="Nom de la maison"><input className="input" value={nom} onChange={(e) => setNom(e.target.value)} /></Champ>
-          <Champ label="Canton" aide="Les fériés vaudois de la CCT sont intégrés et calculés par programme."><input className="input" value="Vaud" disabled /></Champ>
+          <Champ label="Canton" aide="Les jours fériés du canton sont comptés tout seuls."><input className="input" value="Vaud" disabled /></Champ>
           <Champ label="Horaire de la semaine pour un 100 %" aide={`Valeur d'une journée : ${hm(Math.round(semaine / 5))} (CCT art. 3.11 al. 4).`}>
             <div className="row-wrap">
               <Segment valeur={semaine} onChange={setSemaine} options={SEMAINES.map((s) => ({ v: s.v, l: s.l }))} />
@@ -60,21 +58,6 @@ export function EtapeMaison({ onSuivant }: { onSuivant?: () => void }) {
           </div>
           <div className="row"><div className="grow" /><Bouton variante="primary" chargement={charge} onClick={enregistrer}>{onSuivant ? "Suivant" : "Enregistrer"}</Bouton></div>
         </div>
-      </Carte>
-      <Carte titre={`Jours fériés ${an}`} actions={<span className="muted small">à vérifier</span>} pad={false}>
-        <table className="table">
-          <tbody>
-            {feries.map((f) => {
-              const d = new Date(f.date + "T12:00:00");
-              return (
-                <tr key={f.date}>
-                  <td className="num" style={{ width: 150 }}>{d.toLocaleDateString("fr-CH", { weekday: "short", day: "numeric", month: "long" })}</td>
-                  <td>{f.nom}</td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
       </Carte>
     </div>
   );
