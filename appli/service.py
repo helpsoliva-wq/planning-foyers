@@ -37,17 +37,8 @@ def traducteur(s: Session, maison: Maison, m: Mois) -> Traducteur:
     return Traducteur(maison, m, plans_de_l_annee(s, maison, m.annee), mois_precedent(s, maison, m))
 
 
-def noms_interdits(maison: Maison) -> set[str]:
-    noms = {maison.nom}
-    for p in maison.personnes:
-        noms |= {p.prenom, p.nom, p.nom_complet, p.remarques}
-    for p in maison.postes:
-        noms |= {p.symbole, p.description}
-    return {n for n in noms if n}
-
-
 def appeler(maison: Maison, action: str, message: dict, delai: float = 300):
-    return calcul.appeler(action, message, noms_interdits(maison), delai)
+    return calcul.appeler(action, message, delai)
 
 
 # ---------------------------------------------------------------------------------------- historique

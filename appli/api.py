@@ -9,11 +9,14 @@ from __future__ import annotations
 import calendar
 import copy
 import datetime as dt
+import logging
 import os
 import re
+import traceback
+from contextlib import asynccontextmanager
 from typing import Any, Optional
 
-from fastapi import Body, Cookie, Depends, FastAPI, HTTPException, Response
+from fastapi import Body, Cookie, Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import select
@@ -28,7 +31,16 @@ from .securite import (DUREE_CODE, DUREE_SESSION, code, empreinte, empreinte_cod
                        verifier_mot_de_passe)
 from .traduction import PRIORITES_DEFAUT, REGLAGES_DEFAUT, a_faire_calcule, reglages, valeur_jour
 
-app = FastAPI(title="Planning des foyers", docs_url=None, redoc_url=None, openapi_url=None)
+journal = logging.getLogger("planning.api")
+
+
+@asynccontextmanager
+async def _vie(_: FastAPI):
+    travaux.reprendre_au_demarrage()
+    yield
+
+
+app = FastAPI(title="Planning des foyers", docs_url=None, redoc_url=None, openapi_url=None, lifespan=_vie)
 INSCRIPTION_OUVERTE = os.environ.get("PF_INSCRIPTION_OUVERTE", "1") == "1"
 COULEURS = ["#2563eb", "#059669", "#d97706", "#7c3aed", "#db2777", "#0891b2", "#65a30d", "#dc2626",
             "#4f46e5", "#0d9488", "#ca8a04", "#9333ea"]
@@ -41,8 +53,16 @@ def _erreur_metier(_, e: service.ErreurMetier):
 
 @app.exception_handler(FuiteDeNom)
 def _fuite(_, e: FuiteDeNom):
+    journal.error("Envoi au calcul bloqué : %s", e)
     return JSONResponse({"detail": "Envoi au calcul bloqué : le message contenait autre chose que des numéros."},
                         status_code=500)
+
+
+@app.exception_handler(Exception)
+def _inattendu(requete: Request, e: Exception):
+    journal.error("Erreur sur %s %s :\n%s", requete.method, requete.url.path,
+                  "".join(traceback.format_exception(type(e), e, e.__traceback__)))
+    return JSONResponse({"detail": "Un problème inattendu est arrivé. Réessayez dans un instant."}, status_code=500)
 
 
 # ---------------------------------------------------------------------------------------- sessions
@@ -417,6 +437,18 @@ def lire_travail(tid: int, u: Utilisateur = Depends(utilisateur), s: Session = D
     if not t:
         raise HTTPException(404)
     maison_de(s, u, t.maison_id)
+    if travaux.trop_long(t, (maintenant() - t.cree_le).total_seconds()):
+        travaux.arreter(s, t, travaux.TROP_LONG)
+    return _travail(t)
+
+
+@app.post("/api/travaux/{tid}/arreter")
+def arreter_travail(tid: int, u: Utilisateur = Depends(utilisateur), s: Session = Depends(db)):
+    t = s.get(Travail, tid)
+    if not t:
+        raise HTTPException(404)
+    maison_de(s, u, t.maison_id)
+    travaux.arreter(s, t)
     return _travail(t)
 
 

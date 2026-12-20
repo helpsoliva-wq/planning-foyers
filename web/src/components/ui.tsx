@@ -61,6 +61,17 @@ export function Modale({ titre, sous, onFermer, children, pied, large }: { titre
   );
 }
 
+/** Quand une page n'a pas pu se charger : on le dit, et on propose de réessayer (jamais de roue sans fin). */
+export function Panne({ message, onReessayer }: { message: string; onReessayer: () => void }) {
+  return (
+    <div className="vide">
+      <AlertTriangle size={22} />
+      <div className="mt-8">{message}</div>
+      <div className="mt-12"><Bouton onClick={onReessayer}>Réessayer</Bouton></div>
+    </div>
+  );
+}
+
 export function Chargement({ texte = "Chargement…" }: { texte?: string }) {
   return <div className="vide"><Loader2 size={22} className="spin" /><div className="mt-8">{texte}</div></div>;
 }

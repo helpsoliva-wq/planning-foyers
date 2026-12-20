@@ -64,7 +64,7 @@ export default function EspaceMaison() {
             <Route path="suivi/:an" element={<Suivi />} />
             <Route path="equipe" element={<PageSimple titre="L'équipe" sous="Qui fait quoi, statut, compteurs repris de tipee et particularités."><EtapeEquipe /></PageSimple>} />
             <Route path="postes" element={<PageSimple titre="Les postes" sous="Vos symboles, horaires et besoins. Les heures comptées se calculent seules."><EtapePostes /></PageSimple>} />
-            <Route path="reglages" element={<PageSimple titre="Règles et réglages" sous="La maison, ses règles et l'ordre des priorités. Les règles de la CCT sont toujours appliquées."><div className="col gap-24"><EtapeMaison /><EtapeRegles /></div></PageSimple>} />
+            <Route path="reglages" element={<PageSimple titre="Règles et réglages" sous="La maison et ses règles. Les règles de la CCT sont toujours appliquées."><div className="col gap-24"><EtapeMaison /><EtapeRegles /></div></PageSimple>} />
             <Route path="*" element={<Navigate to={base} />} />
           </Routes>
         </main>

@@ -1,8 +1,8 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { AlertTriangle, ArrowLeftRight, CalendarPlus, CheckCircle2, ChevronRight, ClipboardCheck, Info, ShieldCheck, UserMinus, UserRoundCheck, XCircle } from "lucide-react";
 import { api } from "../api";
-import { Badge, Carte, Chargement } from "../components/ui";
+import { Badge, Carte, Chargement, Panne } from "../components/ui";
 import { useMaison } from "../contexte";
 import type { Faute } from "../types";
 import { MOIS, moisSuivant } from "../util";
@@ -19,7 +19,13 @@ export default function Accueil() {
   const { maison } = useMaison();
   const nav = useNavigate();
   const [a, setA] = useState<Accueil | null>(null);
-  useEffect(() => { api.get<Accueil>(`/maisons/${maison.id}/accueil`).then(setA); }, [maison.id]);
+  const [panne, setPanne] = useState("");
+  const charger = useCallback(() => {
+    setPanne("");
+    api.get<Accueil>(`/maisons/${maison.id}/accueil`).then(setA).catch((x) => setPanne((x as Error).message));
+  }, [maison.id]);
+  useEffect(charger, [charger]);
+  if (panne) return <Panne message={panne} onReessayer={charger} />;
   if (!a) return <Chargement />;
   const r = a.resume;
   const cible = r ? [r.annee, r.mois] : [a.premier_mois.annee, a.premier_mois.mois];

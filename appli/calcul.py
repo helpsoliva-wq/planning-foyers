@@ -29,8 +29,8 @@ def _local(action: str, message: dict) -> object:
     raise ValueError(action)
 
 
-def appeler(action: str, message: dict, noms_interdits: set[str] | None = None, delai: float = 300) -> object:
-    verifier(message, noms_interdits)
+def appeler(action: str, message: dict, delai: float = 300) -> object:
+    verifier(message)
     if config.CALCUL_URL:
         r = httpx.post(f"{config.CALCUL_URL.rstrip('/')}/{action}", json=message, timeout=delai)
         r.raise_for_status()

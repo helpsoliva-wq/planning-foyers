@@ -107,6 +107,10 @@ def test_garde_anonymat():
         verifier({"personnes": [{"id": 1, "nom": "Ana"}]})
     with pytest.raises(FuiteDeNom):
         verifier({"Ana Berger": 1})
+    with pytest.raises(FuiteDeNom):
+        verifier({"personnes": [{"id": 1, "ana": 3}]})           # un prénom en clé ne passe pas non plus
+    with pytest.raises(FuiteDeNom):
+        verifier({"personnes": [{"id": 1, "statut": "Max"}]})    # ni un prénom qui ressemble à un mot technique
 
 
 def test_case_a_la_main_et_essai(client, maison):
@@ -226,3 +230,87 @@ def test_une_maison_ne_voit_pas_l_autre(client, maison):
     autre.post("/api/compte", json={"email": "autre@exemple.ch", "mot_de_passe": "encore un mot de passe"})
     assert autre.get(f"/api/maisons/{maison['id']}").status_code == 404
     assert autre.get(f"/api/maisons/{maison['id']}/mois/2027/2").status_code == 404
+
+
+# --------------------------------------------------------------- une maison aux prénoms courts (20/12/2026)
+# Une personne appelée « Max » ou « Sem » ressemblait à un mot technique et bloquait toute la maison.
+PRENOMS_COURTS = ["Max", "Sem", "Var", "Fin", "Jour", "Min", "Mois", "Plan", "Cas", "Nom", "Deb"]
+
+
+@pytest.fixture(scope="module")
+def maison_courte(client):
+    m = client.post("/api/maisons", json={"nom": "Max"}).json()
+    client.put(f"/api/maisons/{m['id']}", json={"premier_mois": "2027-01"})
+    postes = [{"symbole": s, "description": f"Groupe {s}", "debut": 7 * 60, "fin": 20 * 60, "pause": 60,
+               "type": "accompagnement", "besoin": [1] * 7, "besoin_ferie": 1, "interim": "permis"}
+              for s in ("Max", "Jour", "Fin", "Sem", "Id", "Pos")]
+    postes.append({"symbole": "Adm", "description": "Bureau", "debut": 7 * 60, "fin": 16 * 60, "pause": 60,
+                   "type": "accompagnement", "besoin": [1, 1, 1, 1, 1, 0, 0], "besoin_ferie": 0, "interim": "permis"})
+    m = client.put(f"/api/maisons/{m['id']}/postes", json=postes).json()
+    tous = [p["id"] for p in m["postes"]]
+    gens = [{"prenom": pr, "nom": "Cible", "statut": "fixe", "taux": 80, "postes": tous} for pr in PRENOMS_COURTS]
+    gens += [{"prenom": pr, "nom": "Heures", "statut": "remplacant", "taux": 100, "postes": tous,
+              "volume_mois": 140 * 60, "heures_annee": 0} for pr in ("Lea", "Tom", "Eva")]
+    r = client.put(f"/api/maisons/{m['id']}/personnes", json=gens)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_prenoms_courts_ne_bloquent_pas(client, maison_courte):
+    mid = maison_courte["id"]
+    r = client.get(f"/api/maisons/{mid}/mois/2027/1")
+    assert r.status_code == 200, r.text
+    tid = client.post(f"/api/maisons/{mid}/mois/2027/1/generer", json={}).json()["travail"]
+    t = attendre(client, tid)
+    assert t["etat"] == "fini", t
+    assert t["resultat"]["statut"] == "OK", t
+    e = client.get(f"/api/maisons/{mid}/mois/2027/1").json()
+    assert e["cases"] and e["fautes"] == []
+    for envoi in ENVOIS:
+        assert "Cible" not in envoi and "Groupe" not in envoi and "Bureau" not in envoi
+
+
+def test_toutes_les_options_passent_la_garde(client, maison_courte):
+    """Chaque préférence et chaque réglage que l'appli sait envoyer doit être dans le vocabulaire de la garde."""
+    mid = maison_courte["id"]
+    m = client.get(f"/api/maisons/{mid}").json()
+    p1, p2 = m["postes"][0]["id"], m["postes"][1]["id"]
+    gens = m["personnes"]
+    gens[0]["preferences"] = {"max_affilee": 3, "max_longs_affilee": 2, "weekends_max": 1,
+                              "bloc_repos": {"jours": 3, "repos": 2}, "jamais_meme_poste_de_suite": True,
+                              "memes_jours": [gens[1]["id"]], "comparaisons": [{"plus": p1, "moins": p2}],
+                              "quotas": [{"postes": [p1], "min": 1, "max": 20}], "jours_impossibles": [2]}
+    gens[1]["preferences"] = {"bloc_libre": {"jours": 3, "fois": 1}}
+    gens[2]["referent"] = [p1]
+    assert client.put(f"/api/maisons/{mid}/personnes", json=gens).status_code == 200
+    regl = {**m["reglages"], "interim_max_jour": 3, "fixes_max_weekend": 4, "weekends_entiers": True,
+            "semaine_mode_remplacant": "moyenne2",
+            "colloque": {**m["reglages"]["colloque"], "actif": True, "jour_semaine": 1, "postes": [p1, p2]}}
+    assert client.put(f"/api/maisons/{mid}", json={"reglages": regl}).status_code == 200
+    r = client.put(f"/api/maisons/{mid}/mois/2027/1/saisies",
+                   json={"saisies": {str(gens[3]["id"]): {"requis": [{"jour": 12, "postes": [p1]}], "vacances": [20, 21]}}})
+    assert r.status_code == 200, r.text
+    assert client.get(f"/api/maisons/{mid}/mois/2027/1").status_code == 200
+    assert client.get(f"/api/maisons/{mid}/mois/2027/2").status_code == 200      # avec la mémoire du mois d'avant
+
+
+def test_arreter_un_calcul(client, maison_courte):
+    mid = maison_courte["id"]
+    tid = client.post(f"/api/maisons/{mid}/mois/2027/3/generer", json={}).json()["travail"]
+    t = client.post(f"/api/travaux/{tid}/arreter").json()
+    assert t["etat"] == "erreur" and "arrêté" in t["erreur"]
+    time.sleep(16)                                # le calcul finit dans son coin ; son résultat est jeté
+    assert client.get(f"/api/travaux/{tid}").json()["etat"] == "erreur"
+    assert not client.get(f"/api/maisons/{mid}/mois/2027/3").json()["cases"]
+
+
+def test_calcul_interrompu_par_un_redemarrage(client, maison_courte):
+    from appli import travaux
+    with base.session() as s:
+        t = base.Travail(maison_id=maison_courte["id"], mois_id=None, genre="generer", duree_prevue=30)
+        s.add(t)
+        s.commit()
+        tid = t.id
+    travaux.reprendre_au_demarrage()
+    t = client.get(f"/api/travaux/{tid}").json()
+    assert t["etat"] == "erreur" and "redémarré" in t["erreur"]

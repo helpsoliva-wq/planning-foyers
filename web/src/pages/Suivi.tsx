@@ -1,8 +1,8 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { AlertTriangle, ChevronLeft, ChevronRight } from "lucide-react";
 import { api } from "../api";
-import { Alerte, Barre, Carte, Chargement } from "../components/ui";
+import { Alerte, Barre, Carte, Chargement, Panne } from "../components/ui";
 import { useMaison } from "../contexte";
 import { classes, hm } from "../util";
 
@@ -16,7 +16,13 @@ export default function SuiviPage() {
   const { maison } = useMaison();
   const nav = useNavigate();
   const [s, setS] = useState<Suivi | null>(null);
-  useEffect(() => { setS(null); api.get<Suivi>(`/maisons/${maison.id}/suivi/${annee}`).then(setS); }, [maison.id, annee]);
+  const [panne, setPanne] = useState("");
+  const charger = useCallback(() => {
+    setS(null); setPanne("");
+    api.get<Suivi>(`/maisons/${maison.id}/suivi/${annee}`).then(setS).catch((x) => setPanne((x as Error).message));
+  }, [maison.id, annee]);
+  useEffect(charger, [charger]);
+  if (panne) return <Panne message={panne} onReessayer={charger} />;
   if (!s) return <Chargement />;
   const fixes = s.personnes.filter((p) => p.statut === "fixe");
   const remp = s.personnes.filter((p) => p.statut === "remplacant");

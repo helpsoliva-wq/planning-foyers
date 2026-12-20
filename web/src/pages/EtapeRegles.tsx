@@ -1,10 +1,10 @@
-import { useState } from "react";
-import { ArrowDown, ArrowUp, Lock } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import { ChevronDown, ChevronUp, Lock } from "lucide-react";
 import { api } from "../api";
-import { Bouton, Carte, Champ, Segment, useToast } from "../components/ui";
+import { Bouton, Carte, Segment, useToast } from "../components/ui";
 import { useMaison } from "../contexte";
 import type { Maison, Reglages } from "../types";
-import { JOURS, enHeures, heuresVersMinutes } from "../util";
+import { enHeures, heuresVersMinutes } from "../util";
 
 const LOI = [
   ["11 h de repos de suite entre deux journées, nuits comprises", "CCT 3.12"],
@@ -16,30 +16,39 @@ const LOI = [
   ["Planning communiqué au moins 2 semaines à l'avance", "CCT 3.11 al. 6"],
 ];
 
-const NOMS_PRIORITES: Record<string, string> = {
-  jamais_interim: "Aucun intérim sur les postes « jamais en intérim »",
-  interim: "Le moins d'intérim possible",
-  interim_reparti: "Intérim réparti, moins le week-end et les fériés",
-  heures: "Heures de chacun au plus près de son objectif",
-  weekends: "Week-ends répartis",
-  repos_isoles: "Le moins de jours de repos isolés",
-  variete: "Variété des postes",
-  preferences: "Préférences personnelles",
-};
+/** Une question simple : une phrase, une petite explication, puis le choix. */
+function Question({ titre, aide, children }: { titre: string; aide?: string; children: ReactNode }) {
+  return (
+    <div className="question">
+      <div className="strong">{titre}</div>
+      {aide && <div className="muted small">{aide}</div>}
+      <div className="mt-8">{children}</div>
+    </div>
+  );
+}
+
+/** Des boutons pour choisir un nombre ; la valeur déjà enregistrée reste proposée même si elle sort du lot. */
+function Nombre({ valeur, choix, onChange }: { valeur: number; choix: number[]; onChange: (v: number) => void }) {
+  const tous = choix.includes(valeur) ? choix : [...choix, valeur].sort((a, b) => a - b);
+  return <Segment valeur={valeur} onChange={onChange} options={tous.map((v) => ({ v, l: String(v) }))} />;
+}
+
+const JOUR_COURT = ["Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi"];
 
 export default function EtapeRegles({ onSuivant, onRetour }: { onSuivant?: () => void; onRetour?: () => void }) {
   const { maison, setMaison } = useMaison();
   const toast = useToast();
   const [r, setR] = useState<Reglages>({ ...maison.reglages });
-  const [prio, setPrio] = useState<string[]>([...maison.priorites]);
   const [charge, setCharge] = useState(false);
+  const [plus, setPlus] = useState(false);
   const maj = (ch: Partial<Reglages>) => setR((x) => ({ ...x, ...ch }));
   const nombre = (v: string, vide: number | null = null) => (v === "" ? vide : Math.max(0, Number(v.replace(/\D/g, "")) || 0));
+  const colloque = (ch: Partial<Reglages["colloque"]>) => maj({ colloque: { ...r.colloque, ...ch } });
 
   async function enregistrer() {
     setCharge(true);
     try {
-      const m = await api.put<Maison>(`/maisons/${maison.id}`, { reglages: r, priorites: prio });
+      const m = await api.put<Maison>(`/maisons/${maison.id}`, { reglages: r });
       setMaison(m);
       if (onSuivant) onSuivant(); else toast("Règles enregistrées.");
     } catch (x) {
@@ -48,7 +57,6 @@ export default function EtapeRegles({ onSuivant, onRetour }: { onSuivant?: () =>
     setCharge(false);
   }
 
-  const bouger = (i: number, d: number) => setPrio((l) => { const n = [...l]; [n[i], n[i + d]] = [n[i + d], n[i]]; return n; });
   return (
     <div className="col gap-16">
       <div className="grid-2" style={{ alignItems: "start" }}>
@@ -58,77 +66,86 @@ export default function EtapeRegles({ onSuivant, onRetour }: { onSuivant?: () =>
             <tr><td>Remplaçants : 155 h × 12 = {enHeures(r.quota_annuel_remplacant)} h par année, au plus {enHeures(r.semaine_max_remplacant)} h par semaine</td><td className="r muted small">La Branche</td></tr>
           </tbody></table>
         </Carte>
-        <Carte titre="Ordre des priorités" actions={<span className="muted small">Le moteur ne sacrifie jamais une ligne pour gagner sur une ligne plus basse</span>} pad={false}>
-          <table className="table"><tbody>
-            {prio.map((k, i) => (
-              <tr key={k}>
-                <td className="num muted" style={{ width: 28 }}>{i + 1}</td>
-                <td>{NOMS_PRIORITES[k]}</td>
-                <td className="r" style={{ width: 80 }}>
-                  <button className="btn btn-ghost icon-btn btn-sm" disabled={i === 0} onClick={() => bouger(i, -1)} aria-label="Monter"><ArrowUp size={14} /></button>
-                  <button className="btn btn-ghost icon-btn btn-sm" disabled={i === prio.length - 1} onClick={() => bouger(i, 1)} aria-label="Descendre"><ArrowDown size={14} /></button>
-                </td>
-              </tr>
-            ))}
-          </tbody></table>
+        <Carte titre="Étage 2 : les règles de la maison">
+          <div className="muted">Tout est déjà rempli. Si vous ne savez pas, laissez comme ça.</div>
+          <Question titre="Combien de week-ends travaillés par mois, au maximum ?">
+            <div className="row-wrap gap-24">
+              <div className="row"><span className="label">Les fixes</span><Nombre valeur={r.weekends_max_fixe} choix={[1, 2, 3]} onChange={(v) => maj({ weekends_max_fixe: v })} /></div>
+              <div className="row"><span className="label">Les remplaçants</span><Nombre valeur={r.weekends_max_remplacant} choix={[2, 3, 4]} onChange={(v) => maj({ weekends_max_remplacant: v })} /></div>
+            </div>
+          </Question>
+          <Question titre="Combien de jours de travail à la suite, au maximum ?" aide="Après, la personne a au moins un jour libre.">
+            <Nombre valeur={r.max_affilee_fixe} choix={[3, 4, 5]} onChange={(v) => maj({ max_affilee_fixe: v, max_affilee_remplacant: v })} />
+          </Question>
+          <Question titre="Y a-t-il un colloque d'équipe chaque semaine ?" aide="Ce jour-là, l'appli met tous les fixes au travail.">
+            <Segment valeur={r.colloque.actif ? 1 : 0} onChange={(v) => colloque({ actif: v === 1 })} options={[{ v: 0, l: "Non" }, { v: 1, l: "Oui" }]} />
+            {r.colloque.actif && (
+              <div className="col gap-12 mt-12">
+                <div className="row-wrap"><span className="label">Quel jour ?</span>
+                  <Segment valeur={r.colloque.jour_semaine} onChange={(v) => colloque({ jour_semaine: v })} options={JOUR_COURT.map((j, k) => ({ v: k, l: j }))} />
+                </div>
+                <div className="row-wrap"><span className="label">Sur quels postes ?</span>
+                  <div className="chips">
+                    {maison.postes.map((po) => {
+                      const on = r.colloque.postes.includes(po.id);
+                      return <button key={po.id} type="button" className={on ? "chip on" : "chip"} style={on ? { background: po.couleur, borderColor: po.couleur } : undefined}
+                        onClick={() => colloque({ postes: on ? r.colloque.postes.filter((x) => x !== po.id) : [...r.colloque.postes, po.id] })}>{po.symbole}</button>;
+                    })}
+                  </div>
+                </div>
+                {r.colloque.postes.length === 0 && <div className="small muted">Choisissez au moins un poste, sinon le colloque n'est pas compté.</div>}
+              </div>
+            )}
+          </Question>
         </Carte>
       </div>
-      <Carte titre="Étage 2 : les règles de la maison">
-        <div className="grid-4">
-          <Champ label="Week-ends par mois, au plus (fixes)"><input className="input num" value={r.weekends_max_fixe} onChange={(e) => maj({ weekends_max_fixe: nombre(e.target.value, 0)! })} /></Champ>
-          <Champ label="Week-ends par mois, au plus (remplaçants)"><input className="input num" value={r.weekends_max_remplacant} onChange={(e) => maj({ weekends_max_remplacant: nombre(e.target.value, 0)! })} /></Champ>
-          <Champ label="Jours d'affilée, au plus (fixes)"><input className="input num" value={r.max_affilee_fixe} onChange={(e) => maj({ max_affilee_fixe: nombre(e.target.value, 5)! })} /></Champ>
-          <Champ label="Jours d'affilée, au plus (remplaçants)"><input className="input num" value={r.max_affilee_remplacant} onChange={(e) => maj({ max_affilee_remplacant: nombre(e.target.value, 5)! })} /></Champ>
-          <Champ label="Longues journées d'affilée, au plus" aide="10 h et plus, nuits comprises."><input className="input num" value={r.max_longs_affilee} onChange={(e) => maj({ max_longs_affilee: nombre(e.target.value, 3)! })} /></Champ>
-          <Champ label="Intérim le même jour, au plus" aide="Souhaité. Vide : pas de limite."><input className="input num" value={r.interim_max_jour ?? ""} onChange={(e) => maj({ interim_max_jour: nombre(e.target.value) })} /></Champ>
-          <Champ label="Fixes au travail le même week-end, au plus" aide="Souhaité. Vide : pas de limite."><input className="input num" value={r.fixes_max_weekend ?? ""} onChange={(e) => maj({ fixes_max_weekend: nombre(e.target.value) })} /></Champ>
-          <Champ label="Un fixe peut finir sous son objectif de" aide="Sans pénalité, en heures."><input className="input num" value={enHeures(r.marge_basse)} onChange={(e) => maj({ marge_basse: heuresVersMinutes(e.target.value) ?? 0 })} /></Champ>
-          <Champ label="Remplaçant : au-dessus de son volume habituel, au plus" aide="En heures."><input className="input num" value={enHeures(r.depassement_volume_remplacant)} onChange={(e) => maj({ depassement_volume_remplacant: heuresVersMinutes(e.target.value) ?? 0 })} /></Champ>
-          <Champ label="Personne au-dessus de son dû, au plus" aide="0 = jamais au-dessus de son « À faire »."><input className="input num" value={enHeures(r.tolerance_haute)} onChange={(e) => maj({ tolerance_haute: heuresVersMinutes(e.target.value) ?? 0 })} /></Champ>
-          <Champ label="Les 50 h des remplaçants">
-            <select className="input" value={r.semaine_mode_remplacant} onChange={(e) => maj({ semaine_mode_remplacant: e.target.value as Reglages["semaine_mode_remplacant"] })}>
-              <option value="strict">Chaque semaine (strict)</option>
-              <option value="moyenne2">En moyenne sur 2 semaines</option>
-              <option value="alerte">Simple avertissement</option>
-            </select>
-          </Champ>
-        </div>
-        <div className="row-wrap gap-24 mt-16">
-          <label className="check"><input type="checkbox" checked={r.weekends_entiers} onChange={(e) => maj({ weekends_entiers: e.target.checked })} />Samedi et dimanche toujours ensemble</label>
-          <label className="check"><input type="checkbox" checked={r.meme_poste_weekend} onChange={(e) => maj({ meme_poste_weekend: e.target.checked })} />Même poste le samedi et le dimanche</label>
-          <label className="check"><input type="checkbox" checked={r.variete} onChange={(e) => maj({ variete: e.target.checked })} />Tourner entre ses postes</label>
-          <label className="check"><input type="checkbox" checked={r.retour_solde} onChange={(e) => maj({ retour_solde: e.target.checked })} />Ramener les soldes tipee vers zéro avant la fin d'année ou de contrat</label>
-        </div>
-        <div className="card mt-16" style={{ padding: 14, background: "var(--surface-2)" }}>
-          <label className="check strong"><input type="checkbox" checked={r.colloque.actif} onChange={(e) => maj({ colloque: { ...r.colloque, actif: e.target.checked } })} />Colloque : tous les fixes sont là ce jour-là</label>
-          {r.colloque.actif && (
-            <div className="row-wrap gap-16 mt-12">
-              <Champ label="Jour">
-                <select className="input" value={r.colloque.jour_semaine} onChange={(e) => maj({ colloque: { ...r.colloque, jour_semaine: Number(e.target.value) } })}>
-                  {JOURS.slice(0, 5).map((j, k) => <option key={j} value={k}>{j}</option>)}
-                </select>
-              </Champ>
-              <Champ label="Sur l'un de ces postes">
-                <div className="chips">
-                  {maison.postes.map((po) => {
-                    const on = r.colloque.postes.includes(po.id);
-                    return <button key={po.id} type="button" className={on ? "chip on" : "chip"} style={on ? { background: po.couleur, borderColor: po.couleur } : undefined}
-                      onClick={() => maj({ colloque: { ...r.colloque, postes: on ? r.colloque.postes.filter((x) => x !== po.id) : [...r.colloque.postes, po.id] } })}>{po.symbole}</button>;
-                  })}
-                </div>
-              </Champ>
+
+      {plus && (
+        <Carte titre="Plus de réglages" actions={<span className="muted small">Rien d'obligatoire. C'est déjà réglé comme dans la plupart des maisons.</span>}>
+          <div className="grid-2 reglages-plus">
+            <div className="col gap-12">
+              <div className="label">Les week-ends</div>
+              <label className="check"><input type="checkbox" checked={r.weekends_entiers} onChange={(e) => maj({ weekends_entiers: e.target.checked })} />Samedi et dimanche vont ensemble : on travaille les deux, ou aucun</label>
+              <label className="check"><input type="checkbox" checked={r.meme_poste_weekend} onChange={(e) => maj({ meme_poste_weekend: e.target.checked })} />On garde le même poste le samedi et le dimanche</label>
+              <div className="phrase">Pas plus de<input className="input mini" placeholder="–" value={r.fixes_max_weekend ?? ""} onChange={(e) => maj({ fixes_max_weekend: nombre(e.target.value) })} />fixes au travail le même week-end <span className="muted small">(vide : pas de limite)</span></div>
+
+              <div className="label mt-12">Les journées</div>
+              <div className="phrase">Pas plus de<input className="input mini" value={r.max_longs_affilee} onChange={(e) => maj({ max_longs_affilee: nombre(e.target.value, 3)! })} />longues journées à la suite <span className="muted small">(10 h et plus, nuits comprises)</span></div>
+              <label className="check"><input type="checkbox" checked={r.variete} onChange={(e) => maj({ variete: e.target.checked })} />Chacun tourne entre ses postes, pour ne pas faire toujours le même</label>
+              <div className="phrase">Pas plus de<input className="input mini" placeholder="–" value={r.interim_max_jour ?? ""} onChange={(e) => maj({ interim_max_jour: nombre(e.target.value) })} />cases « à remplacer » le même jour <span className="muted small">(vide : pas de limite)</span></div>
             </div>
-          )}
-        </div>
-        <div className="row mt-16">
-          <Champ label="Délai pour communiquer le planning">
-            <Segment valeur={r.delai_communication_jours} onChange={(v) => maj({ delai_communication_jours: v })} options={[{ v: 14, l: "2 semaines (CCT)" }, { v: 21, l: "3 semaines" }, { v: 28, l: "4 semaines" }]} />
-          </Champ>
-          <div className="grow" />
-          {onRetour && <Bouton onClick={onRetour}>Retour</Bouton>}
-          <Bouton variante="primary" chargement={charge} onClick={enregistrer}>{onSuivant ? "Terminer" : "Enregistrer"}</Bouton>
-        </div>
-      </Carte>
+            <div className="col gap-12">
+              <div className="label">Les heures</div>
+              <div className="phrase">Un fixe peut finir le mois jusqu'à<input className="input mini" value={enHeures(r.marge_basse)} onChange={(e) => maj({ marge_basse: heuresVersMinutes(e.target.value) ?? 0 })} />h sous ses heures</div>
+              <div className="phrase">Une personne peut dépasser ses heures du mois de<input className="input mini" value={enHeures(r.tolerance_haute)} onChange={(e) => maj({ tolerance_haute: heuresVersMinutes(e.target.value) ?? 0 })} />h au plus</div>
+              <label className="check"><input type="checkbox" checked={r.retour_solde} onChange={(e) => maj({ retour_solde: e.target.checked })} />Ramener peu à peu les soldes tipee vers zéro avant la fin de l'année ou du contrat</label>
+
+              <div className="label mt-12">Les remplaçants</div>
+              <div className="phrase">Un remplaçant peut dépasser son volume habituel de<input className="input mini" value={enHeures(r.depassement_volume_remplacant)} onChange={(e) => maj({ depassement_volume_remplacant: heuresVersMinutes(e.target.value) ?? 0 })} />h au plus</div>
+              <div className="phrase">Une semaine de plus de {enHeures(r.semaine_max_remplacant)} h :
+                <select className="input" style={{ width: "auto" }} value={r.semaine_mode_remplacant} onChange={(e) => maj({ semaine_mode_remplacant: e.target.value as Reglages["semaine_mode_remplacant"] })}>
+                  <option value="alerte">permise, avec un avertissement</option>
+                  <option value="moyenne2">permise si la semaine d'après rattrape</option>
+                  <option value="strict">interdite</option>
+                </select>
+              </div>
+
+              <div className="label mt-12">Le planning</div>
+              <div className="phrase">Il est donné à l'équipe
+                <Segment valeur={r.delai_communication_jours} onChange={(v) => maj({ delai_communication_jours: v })} options={[{ v: 14, l: "2 semaines" }, { v: 21, l: "3 semaines" }, { v: 28, l: "4 semaines" }]} />
+                à l'avance <span className="muted small">(la CCT demande 2 semaines au moins)</span>
+              </div>
+            </div>
+          </div>
+        </Carte>
+      )}
+
+      <div className="row">
+        <Bouton variante="ghost" icone={plus ? <ChevronUp size={15} /> : <ChevronDown size={15} />} onClick={() => setPlus(!plus)}>{plus ? "Cacher les autres réglages" : "Plus de réglages (facultatif)"}</Bouton>
+        <div className="grow" />
+        {onRetour && <Bouton onClick={onRetour}>Retour</Bouton>}
+        <Bouton variante="primary" chargement={charge} onClick={enregistrer}>{onSuivant ? "Terminer" : "Enregistrer"}</Bouton>
+      </div>
     </div>
   );
 }

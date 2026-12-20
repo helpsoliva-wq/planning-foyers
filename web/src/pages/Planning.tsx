@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   ArrowLeftRight, CalendarPlus, CheckCircle2, ChevronLeft, ChevronRight, ClipboardList, Copy, FileSpreadsheet, History,
   Mail, Printer, RotateCcw, ShieldAlert, ShieldCheck, Sparkles, Table2, Timer, UserMinus, UserRoundCheck, Wand2,
 } from "lucide-react";
-import { api, attendreTravail } from "../api";
-import { Alerte, Badge, Barre, Bouton, Carte, Chargement, Modale, useToast } from "../components/ui";
+import { api, arreterTravail, attendreTravail } from "../api";
+import { Alerte, Badge, Barre, Bouton, Carte, Chargement, Modale, Panne, useToast } from "../components/ui";
 import { useMaison } from "../contexte";
 import type { EtatMois, ListeTipee } from "../types";
 import { MOIS, copier, couleurTexte, heure, hm, moisSuivant } from "../util";
@@ -27,7 +27,9 @@ export default function Planning() {
   const [e, setE] = useState<EtatMois | null>(null);
   const [onglet, setOnglet] = useState<Onglet>("grille");
   const [sel, setSel] = useState<Selection>(null);
-  const [gen, setGen] = useState<{ fraction: number; prevu: number } | null>(null);
+  const [gen, setGen] = useState<{ travail: number; fraction: number; prevu: number; ecoule: number } | null>(null);
+  const [panne, setPanne] = useState("");
+  const arrete = useRef(false);
   const [modif, setModif] = useState<Genre | null>(null);
   const [vue, setVue] = useState<"tipee" | "mail" | null>(null);
   const [blocages, setBlocages] = useState<string[] | null>(null);
@@ -39,8 +41,12 @@ export default function Planning() {
   const charger = useCallback(async () => {
     setE(await api.get<EtatMois>(base));
   }, [base]);
+  const ouvrir = useCallback(() => {
+    setE(null); setSel(null); setPanne("");
+    charger().catch((x) => setPanne((x as Error).message));
+  }, [charger]);
 
-  useEffect(() => { setE(null); setSel(null); charger(); }, [charger]);
+  useEffect(ouvrir, [ouvrir]);
   useEffect(() => {
     const a = params.get("action") as Genre | null;
     if (a && e?.mois.a_un_plan) { setModif(a); params.delete("action"); setParams(params, { replace: true }); }
@@ -54,8 +60,9 @@ export default function Planning() {
     setBlocages(null);
     try {
       const { travail } = await api.post<{ travail: number }>(`${base}/generer`, { garder_verrous: true });
-      setGen({ fraction: 0, prevu: 0 });
-      const r = await attendreTravail<{ statut: string; blocages?: string[]; duree?: number }>(travail, (f, t) => setGen({ fraction: f, prevu: t.duree_prevue }));
+      arrete.current = false;
+      setGen({ travail, fraction: 0, prevu: 0, ecoule: 0 });
+      const r = await attendreTravail<{ statut: string; blocages?: string[]; duree?: number }>(travail, (f, t) => setGen({ travail, fraction: f, prevu: t.duree_prevue, ecoule: t.ecoule }));
       if (r.statut !== "OK") {
         setBlocages(r.blocages?.length ? r.blocages : ["Aucun planning ne respecte toutes les règles obligatoires. Vérifiez les heures maximum, les postes de chacun et les absences."]);
       } else {
@@ -63,8 +70,16 @@ export default function Planning() {
         setOnglet("grille");
       }
       await charger();
-    } catch (x) { toast((x as Error).message, true); }
+    } catch (x) {
+      if (arrete.current) toast("Calcul arrêté. Rien n'a été changé."); else toast((x as Error).message, true);
+    }
     setGen(null);
+  }
+
+  function arreterCalcul() {
+    if (!gen || arrete.current) return;
+    arrete.current = true;
+    arreterTravail(gen.travail).catch(() => undefined);
   }
 
   async function valider() {
@@ -90,6 +105,7 @@ export default function Planning() {
       toast("Semaine recopiée sur tout le mois. Le contrôle a été refait.");
     } catch (x) { toast((x as Error).message, true); }
   }
+  if (panne) return <Panne message={panne} onReessayer={ouvrir} />;
   if (!e) return <Chargement />;
   const [pa, pm] = moisSuivant(annee, mois, -1), [sa, sm] = moisSuivant(annee, mois, 1);
   const nbInterim = e.manques.reduce((s, m) => s + m.nombre, 0);
@@ -196,10 +212,14 @@ export default function Planning() {
       {sel && onglet === "grille" && <Panneau e={e} base={base} selection={sel} onFermer={() => setSel(null)} onEtat={setE} />}
       {modif && <Modification genre={modif} e={e} base={base} onFermer={() => setModif(null)} onEtat={setE} />}
       {gen && (
-        <Modale titre="Le moteur construit le planning" sous="Il cherche, parmi des milliards de plannings, celui qui respecte toutes les règles, priorité par priorité." onFermer={() => undefined}>
+        <Modale titre="Le moteur construit le planning" sous="Il cherche, parmi des milliards de plannings, celui qui respecte toutes les règles, priorité par priorité." onFermer={arreterCalcul}
+          pied={<Bouton onClick={arreterCalcul}>Arrêter</Bouton>}>
           <div className="col gap-12" style={{ padding: "12px 0 8px" }}>
             <Barre fraction={gen.fraction} />
-            <div className="row small muted"><span className="grow">CCT, besoins, heures de chacun, week-ends, préférences…</span><span>environ {gen.prevu} s</span></div>
+            <div className="row small muted">
+              <span className="grow">{gen.prevu && gen.ecoule > gen.prevu + 10 ? "C'est un peu plus long que prévu. Encore quelques instants…" : "CCT, besoins, heures de chacun, week-ends, préférences…"}</span>
+              <span>environ {gen.prevu} s</span>
+            </div>
           </div>
         </Modale>
       )}

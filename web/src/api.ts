@@ -7,12 +7,17 @@ export class ErreurApi extends Error {
 }
 
 async function requete<T>(methode: string, chemin: string, corps?: unknown): Promise<T> {
-  const r = await fetch(`/api${chemin}`, {
-    method: methode,
-    headers: corps !== undefined ? { "Content-Type": "application/json" } : undefined,
-    body: corps !== undefined ? JSON.stringify(corps) : undefined,
-    credentials: "same-origin",
-  });
+  let r: Response;
+  try {
+    r = await fetch(`/api${chemin}`, {
+      method: methode,
+      headers: corps !== undefined ? { "Content-Type": "application/json" } : undefined,
+      body: corps !== undefined ? JSON.stringify(corps) : undefined,
+      credentials: "same-origin",
+    });
+  } catch {
+    throw new ErreurApi("L'appli ne répond pas. Vérifiez qu'elle est bien lancée, puis réessayez.", 0);
+  }
   if (!r.ok) {
     let message = "Une erreur est survenue.";
     try {
@@ -44,6 +49,9 @@ export type Travail<R = unknown> = {
   duree_prevue: number;
   ecoule: number;
 };
+
+/** Arrête d'attendre un calcul : son résultat sera jeté. */
+export const arreterTravail = (id: number) => api.post<Travail>(`/travaux/${id}/arreter`);
 
 /** Attend la fin d'un calcul lancé en arrière-plan, en donnant l'avancement (0 à 1). */
 export async function attendreTravail<R>(id: number, avancement?: (f: number, t: Travail<R>) => void): Promise<R> {
