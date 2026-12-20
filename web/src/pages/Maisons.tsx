@@ -20,7 +20,7 @@ export default function Maisons() {
     try {
       const m = await api.post<Maison>("/maisons", { nom });
       await recharger();
-      nav(`/m/${m.id}/questionnaire/1`);
+      nav(`/m/${m.id}/questionnaire/0`);
     } catch (x) {
       toast((x as Error).message, true);
     }

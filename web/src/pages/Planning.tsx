@@ -9,6 +9,7 @@ import { Alerte, Badge, Barre, Bouton, Carte, Chargement, Modale, Panne, useToas
 import { useMaison } from "../contexte";
 import type { EtatMois, ListeTipee } from "../types";
 import { MOIS, copier, couleurTexte, heure, hm, moisSuivant } from "../util";
+import Coller from "./Coller";
 import Grille, { type Selection } from "./planning/Grille";
 import Panneau from "./planning/Panneau";
 import Modification, { ListeTipeeVue, type Genre } from "./planning/Modifications";
@@ -20,9 +21,10 @@ type Onglet = "grille" | "heures" | "saisies" | "controle" | "historique";
 export default function Planning() {
   const { an, mo } = useParams();
   const annee = Number(an), mois = Number(mo);
-  const { maison } = useMaison();
+  const { maison, setMaison } = useMaison();
   const nav = useNavigate();
   const toast = useToast();
+  const [collage, setCollage] = useState(false);
   const [params, setParams] = useSearchParams();
   const [e, setE] = useState<EtatMois | null>(null);
   const [onglet, setOnglet] = useState<Onglet>("grille");
@@ -198,7 +200,8 @@ export default function Planning() {
               <div className="row mt-16" style={{ justifyContent: "center" }}>
                 <Bouton onClick={() => setOnglet("saisies")}>Vacances et compteurs</Bouton>
                 <Bouton variante="primary" icone={<Sparkles size={15} />} onClick={generer}>Générer le planning</Bouton>
-                <Bouton variante="ghost" onClick={async () => setE(await api.post<EtatMois>(`${base}/vider`))}>J'ai déjà mon planning : le saisir</Bouton>
+                <Bouton variante="ghost" onClick={() => setCollage(true)}>J'ai déjà mon planning : le coller</Bouton>
+                <Bouton variante="ghost" onClick={async () => setE(await api.post<EtatMois>(`${base}/vider`))}>ou le saisir à la main</Bouton>
               </div>
             </div>
           </Carte>
@@ -221,6 +224,14 @@ export default function Planning() {
               <span>environ {gen.prevu} s</span>
             </div>
           </div>
+        </Modale>
+      )}
+      {collage && (
+        <Modale titre={`Coller le planning de ${MOIS[mois - 1]} ${annee}`} onFermer={() => setCollage(false)} large>
+          <Coller moisFixe={`${annee}-${String(mois).padStart(2, "0")}`} onFait={(r) => {
+            setMaison(r.maison); setCollage(false); ouvrir();
+            toast(`${r.cases} cases reprises. Le contrôle a été fait.`);
+          }} />
         </Modale>
       )}
       {vue === "tipee" && <VueTipee e={e} onFermer={() => setVue(null)} />}

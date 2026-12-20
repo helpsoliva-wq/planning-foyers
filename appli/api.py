@@ -22,7 +22,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import config, service, travaux
+from . import coller, config, service, travaux
 from .anonymat import FuiteDeNom
 from .base import Acces, Connexion, Historique, Maison, Mois, Personne, Poste, Travail, Utilisateur, maintenant, session
 from .feries import feries_vaud
@@ -30,6 +30,7 @@ from .phrases import MOIS
 from .securite import (DUREE_CODE, DUREE_SESSION, code, empreinte, empreinte_code, envoyer_code, jeton,
                        verifier_mot_de_passe)
 from .traduction import PRIORITES_DEFAUT, REGLAGES_DEFAUT, a_faire_calcule, reglages, valeur_jour
+from .traduction import feries as feries_du_mois_maison
 
 journal = logging.getLogger("planning.api")
 
@@ -42,6 +43,7 @@ async def _vie(_: FastAPI):
 
 app = FastAPI(title="Planning des foyers", docs_url=None, redoc_url=None, openapi_url=None, lifespan=_vie)
 INSCRIPTION_OUVERTE = os.environ.get("PF_INSCRIPTION_OUVERTE", "1") == "1"
+coller_a_verifier = "Horaire à vérifier"
 COULEURS = ["#2563eb", "#059669", "#d97706", "#7c3aed", "#db2777", "#0891b2", "#65a30d", "#dc2626",
             "#4f46e5", "#0d9488", "#ca8a04", "#9333ea"]
 
@@ -214,7 +216,7 @@ def creer_maison(d: dict = Body(...), u: Utilisateur = Depends(utilisateur), s: 
     aujourd_hui = dt.date.today()
     an, mo = (aujourd_hui.year, aujourd_hui.month + 1) if aujourd_hui.month < 12 else (aujourd_hui.year + 1, 1)
     m = Maison(nom=nom, premier_mois=f"{an}-{mo:02d}", reglages={}, priorites=list(PRIORITES_DEFAUT),
-               jour_employeur=None)
+               jour_employeur=None, questionnaire_etape=0)      # 0 = le choix du départ (créer / j'ai déjà mon planning)
     s.add(m)
     s.flush()
     s.add(Acces(utilisateur_id=u.id, maison_id=m.id, role="planifie"))
@@ -528,6 +530,101 @@ def vider(mid: int, an: int, mo: int, u: Utilisateur = Depends(utilisateur), s: 
     service.noter(s, x, u.email, "Planning vidé pour une saisie à la main", avant)
     s.commit()
     return service.etat(s, m, x)
+
+
+@app.post("/api/maisons/{mid}/coller")
+def coller_planning(mid: int, d: dict = Body(...), u: Utilisateur = Depends(utilisateur), s: Session = Depends(db)):
+    """« J'ai déjà mon planning » : lit la grille collée. Avec `essai`, rend seulement ce qui a été compris ;
+    sinon crée les postes et les personnes qui manquent, puis pose les cases du mois."""
+    m = maison_de(s, u, mid)
+    an, mo = _entier(d.get("annee")), _entier(d.get("mois"))
+    if not (1 <= mo <= 12 and 2000 <= an <= 2100):
+        raise service.ErreurMetier("Choisissez le mois de ce planning.")
+    try:
+        lu = coller.lire(str(d.get("texte") or ""), an, mo)
+    except coller.CollageIllisible as e:
+        raise service.ErreurMetier(str(e))
+    genres = {str(k).lower(): v for k, v in (d.get("symboles") or {}).items() if v in ("poste", "vacances", "absence", "ignore")}
+    for sy in lu["symboles"]:
+        sy["genre"] = genres.get(sy["symbole"].lower(), sy["genre"])
+    choix_lignes = d.get("lignes") or {}
+    for i, x in enumerate(lu["lignes"]):
+        if choix_lignes.get(str(i)) in ("personne", "interim", "ignore"):
+            x["genre"] = choix_lignes[str(i)]
+    postes_connus = {p.symbole.lower(): p for p in m.postes if p.actif}
+    connues = {}
+    for p in m.personnes:
+        if p.actif:
+            connues[coller.sans_accent(p.nom_complet)] = p
+            connues[coller.sans_accent(f"{p.nom} {p.prenom}")] = p
+    if d.get("essai", True):
+        return {"lignes": [{"nom": x["nom"], "taux": x["taux"], "genre": x["genre"], "cases": len(x["jours"]),
+                            "connue": coller.sans_accent(x["nom"]) in connues} for x in lu["lignes"]],
+                "symboles": [{**sy, "connu": sy["symbole"].lower() in postes_connus} for sy in lu["symboles"]],
+                "avertissements": lu["avertissements"]}
+
+    x = mois_de(s, m, an, mo)
+    avant = service.instantane(x)
+    fe = set(feries_du_mois_maison(m, an, mo))
+    genre_de = {sy["symbole"]: sy["genre"] for sy in lu["symboles"]}
+    gardees = [l for l in lu["lignes"] if l["genre"] != "ignore"]
+    # Les postes : ceux de la maison, plus les symboles nouveaux (horaire à vérifier par la personne).
+    ordre = len(m.postes)
+    for sy in lu["symboles"]:
+        cle = sy["symbole"].lower()
+        if sy["genre"] != "poste" or cle in postes_connus:
+            continue
+        p = Poste(maison_id=m.id, ordre=ordre, symbole=sy["symbole"][:20], description=coller_a_verifier,
+                  debut=8 * 60, fin=17 * 60, pause=60, type="accompagnement",
+                  besoin=coller.besoin_habituel(gardees, sy["symbole"], an, mo, fe), besoin_ferie=None,
+                  interim="permis", couleur=COULEURS[ordre % len(COULEURS)], actif=True)
+        s.add(p)
+        s.flush()
+        postes_connus[cle] = p
+        ordre += 1
+    # Les personnes : celles de la maison, plus les nouvelles lignes.
+    rang = len(m.personnes)
+    cases, saisies = [], copy.deepcopy(x.saisies or {})
+    for l in lu["lignes"]:
+        if l["genre"] != "personne":
+            continue
+        p = connues.get(coller.sans_accent(l["nom"]))
+        if p is None:
+            prenom, nom = coller.prenom_nom(l["nom"])
+            p = Personne(maison_id=m.id, ordre=rang, prenom=prenom, nom=nom, statut="fixe", taux=l["taux"] or 100,
+                         postes=[], referent=[], jours_impossibles=[], preferences={}, actif=True)
+            s.add(p)
+            s.flush()
+            connues[coller.sans_accent(l["nom"])] = p
+            rang += 1
+        tient = set(p.postes or [])
+        vac, absn = set(), set()
+        for jour, sym in sorted(l["jours"].items()):
+            g = genre_de.get(sym, "ignore")
+            if g == "poste":
+                po = postes_connus[sym.lower()]
+                tient.add(po.id)
+                cases.append({"personne": p.id, "jour": jour, "poste": po.id})
+            elif g == "vacances":
+                vac.add(jour)
+            elif g == "absence":
+                absn.add(jour)
+        p.postes = sorted(tient)
+        if vac or absn:
+            sa = saisies.setdefault(str(p.id), {})
+            sa["vacances"] = sorted(set(sa.get("vacances", [])) | vac)
+            sa["absences"] = sorted(set(sa.get("absences", [])) | absn)
+    x.saisies = saisies
+    x.plan, x.verrous, x.etat, x.valide_le = {"cases": cases, "manques": []}, [], "brouillon", None
+    x.infos = {**(x.infos or {}), "origine": "colle"}
+    service.noter(s, x, u.email, "Planning collé", avant)
+    if m.questionnaire_etape < 5:
+        m.premier_mois = f"{an}-{mo:02d}"
+        m.questionnaire_etape = max(1, m.questionnaire_etape)
+    s.commit()
+    s.refresh(m)
+    return {"maison": vue_maison(m), "personnes": sum(1 for l in lu["lignes"] if l["genre"] == "personne"),
+            "cases": len(cases)}
 
 
 @app.post("/api/maisons/{mid}/mois/{an}/{mo}/copier-semaine")

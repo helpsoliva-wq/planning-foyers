@@ -314,3 +314,68 @@ def test_calcul_interrompu_par_un_redemarrage(client, maison_courte):
     travaux.reprendre_au_demarrage()
     t = client.get(f"/api/travaux/{tid}").json()
     assert t["etat"] == "erreur" and "redémarré" in t["erreur"]
+
+
+# --------------------------------------------------------------- « J'ai déjà mon planning » : coller la grille
+def grille_collee():
+    """Une grille inventée, comme copiée depuis un tableur : en-tête des jours, puis une ligne par personne."""
+    import calendar
+    lignes = ["Nom\tTaux\t" + "\t".join(str(d) for d in range(1, 29))]
+    def ligne(nom, taux, f):
+        return nom + "\t" + taux + "\t" + "\t".join(f(d, calendar.weekday(2027, 2, d)) for d in range(1, 29))
+    lignes.append(ligne("Lina Favre", "80%", lambda d, js: "J" if js in (0, 1) else ("vac" if 8 <= d <= 12 else "")))
+    lignes.append(ligne("Omar Rey", "100%", lambda d, js: "J" if js in (2, 3, 4) else ""))
+    lignes.append(ligne("Nina Blanc", "", lambda d, js: "S*" if js in (0, 2, 4) else ("j" if js == 5 else "")))
+    lignes.append(ligne("Yves Noir", "60%", lambda d, js: "S" if js in (1, 3) else ("J" if js == 6 else "")))
+    lignes.append(ligne("Intérim", "", lambda d, js: "S" if js == 5 else ""))
+    lignes.append(ligne("Paul Vert", "50%", lambda d, js: "Rendez-vous chez le dentiste à 14 h" if d == 3 else ("malade" if d == 4 else "")))
+    lignes.append("Total\t\t" + "\t".join("2" for _ in range(28)))
+    return "\n".join(lignes)
+
+
+def test_coller_son_planning(client):
+    m = client.post("/api/maisons", json={"nom": "Maison du Lac"}).json()
+    assert m["questionnaire_etape"] == 0                      # d'abord le choix : créer, ou j'ai déjà mon planning
+    mid = m["id"]
+    corps = {"annee": 2027, "mois": 2, "texte": grille_collee()}
+    a = client.post(f"/api/maisons/{mid}/coller", json={**corps, "essai": True}).json()
+    assert [l["nom"] for l in a["lignes"]] == ["Lina Favre", "Omar Rey", "Nina Blanc", "Yves Noir", "Intérim", "Paul Vert"]
+    assert next(l for l in a["lignes"] if l["nom"] == "Intérim")["genre"] == "interim"
+    genres = {x["symbole"]: x["genre"] for x in a["symboles"]}
+    assert genres == {"J": "poste", "S": "poste", "vac": "vacances", "malade": "absence"}
+    assert any("texte long" in x for x in a["avertissements"])
+    assert client.get(f"/api/maisons/{mid}").json()["personnes"] == []        # l'essai n'écrit rien
+
+    r = client.post(f"/api/maisons/{mid}/coller", json={**corps, "essai": False})
+    assert r.status_code == 200, r.text
+    m = r.json()["maison"]
+    assert m["questionnaire_etape"] == 1 and m["premier_mois"] == "2027-02"
+    postes = {p["symbole"]: p for p in m["postes"]}
+    assert set(postes) == {"J", "S"}
+    assert postes["J"]["besoin"] == [1, 1, 1, 1, 1, 1, 1]
+    assert postes["S"]["besoin"] == [1, 1, 1, 1, 1, 1, 0]                     # le samedi : tenu par la ligne d'intérim
+    gens = {p["prenom"]: p for p in m["personnes"]}
+    assert set(gens) == {"Lina", "Omar", "Nina", "Yves", "Paul"}
+    assert gens["Lina"]["taux"] == 80 and gens["Nina"]["taux"] == 100
+    assert sorted(gens["Nina"]["postes"]) == sorted([postes["J"]["id"], postes["S"]["id"]])
+    e = client.get(f"/api/maisons/{mid}/mois/2027/2").json()
+    assert e["mois"]["a_un_plan"]
+    assert len([c for c in e["cases"] if c["personne"] == gens["Omar"]["id"]]) == 12
+    lina = next(x for x in e["lignes"] if x["id"] == gens["Lina"]["id"])
+    assert not [c for c in e["cases"] if c["personne"] == gens["Paul"]["id"]]
+    s_ = client.get(f"/api/maisons/{mid}/mois/2027/2").json()
+    # les vacances collées sont reprises, l'absence n'a pas de motif, le texte long n'est gardé nulle part
+    brut = json.dumps(s_, ensure_ascii=False)
+    assert "dentiste" not in brut and "malade" not in brut
+    assert lina
+    # le samedi, le poste S est « à remplacer » (ligne d'intérim), pas une faute de saisie
+    assert any(x["poste"] == postes["S"]["id"] for x in e["manques"])
+    # coller une deuxième fois ne crée pas de doublon
+    r = client.post(f"/api/maisons/{mid}/coller", json={**corps, "essai": False}).json()
+    assert len(r["maison"]["personnes"]) == 5 and len(r["maison"]["postes"]) == 2
+
+
+def test_coller_autre_chose_qu_un_planning(client):
+    mid = client.post("/api/maisons", json={"nom": "Maison du Pré"}).json()["id"]
+    r = client.post(f"/api/maisons/{mid}/coller", json={"annee": 2027, "mois": 2, "texte": "Bonjour,\nvoici mes notes du jour."})
+    assert r.status_code == 400 and "planning" in r.json()["detail"]

@@ -26,6 +26,7 @@ Pour travailler sur les pages (il faut Node) : `cd web && npm install && npm run
 | `appli/api.py` | Les routes `/api` et les pages. Chaque route vérifie que la maison appartient à la personne connectée. |
 | `appli/base.py` | La base de données (SQLite en local, PostgreSQL en ligne via `PF_BASE`). Les durées en minutes entières. |
 | `appli/traduction.py` | Noms ↔ numéros : fabrique le problème pour le moteur et relit sa réponse. Calcule le dû de chacun. |
+| `appli/coller.py` | « J'ai déjà mon planning » : lit une grille collée (une ligne par personne, une colonne par jour) et en tire l'équipe, les symboles et les cases. Un texte long n'est jamais gardé. |
 | `appli/anonymat.py` | La garde : avant chaque envoi au calcul, refuse toute clé et tout texte qui ne sont pas des mots techniques connus (vocabulaire fermé). |
 | `appli/calcul.py` | La porte vers le calcul : dans le même programme (local) ou sur le serveur de calcul séparé (`PF_CALCUL_URL`). |
 | `appli/serveur_calcul.py` | Le serveur de calcul séparé : numéros seulement, ne garde rien, pas de journal des requêtes. |

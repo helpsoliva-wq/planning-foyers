@@ -19,7 +19,12 @@ export default function EtapePostes({ onSuivant, onRetour }: { onSuivant?: () =>
   const [charge, setCharge] = useState(false);
   const [erreur, setErreur] = useState("");
 
-  const maj = (i: number, ch: Partial<Poste>) => setPostes((l) => l.map((p, k) => (k === i ? { ...p, ...ch } : p)));
+  // Un poste repris d'un planning collé porte « Horaire à vérifier » : la mention part dès qu'on règle son horaire.
+  const maj = (i: number, ch: Partial<Poste>) => setPostes((l) => l.map((p, k) => {
+    if (k !== i) return p;
+    const regle = ("debut" in ch || "fin" in ch || "pause" in ch) && p.description === "Horaire à vérifier";
+    return { ...p, ...ch, ...(regle ? { description: "" } : {}) };
+  }));
 
   async function enregistrer() {
     setErreur("");
