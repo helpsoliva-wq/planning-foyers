@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   ArrowLeftRight, CalendarPlus, CheckCircle2, ChevronLeft, ChevronRight, ClipboardList, Copy, FileSpreadsheet, History,
-  Mail, Pencil, Printer, RotateCcw, ShieldAlert, ShieldCheck, Sparkles, Table2, Timer, UserMinus, UserRoundCheck, Wand2,
+  Mail, Palmtree, Pencil, Printer, RotateCcw, ShieldAlert, ShieldCheck, Sparkles, Table2, Timer, UserMinus, UserRoundCheck, Wand2,
 } from "lucide-react";
 import { api, arreterTravail, attendreTravail } from "../api";
 import { Alerte, Badge, Barre, Bouton, Carte, Chargement, Modale, Panne, useToast } from "../components/ui";
@@ -14,6 +14,7 @@ import Grille, { type Selection } from "./planning/Grille";
 import Panneau from "./planning/Panneau";
 import Modification, { ListeTipeeVue, type Genre } from "./planning/Modifications";
 import SaisiesMois from "./planning/SaisiesMois";
+import { ModaleVacances } from "./planning/Vacances";
 import Heures from "./planning/Heures";
 
 type Onglet = "grille" | "heures" | "saisies" | "controle" | "historique";
@@ -33,6 +34,7 @@ export default function Planning() {
   const [panne, setPanne] = useState("");
   const arrete = useRef(false);
   const [modif, setModif] = useState<Genre | null>(null);
+  const [vacances, setVacances] = useState(false);
   const [vue, setVue] = useState<"tipee" | "mail" | null>(null);
   const [blocages, setBlocages] = useState<string[] | null>(null);
   const [tipee, setTipee] = useState<ListeTipee | null>(null);
@@ -144,6 +146,7 @@ export default function Planning() {
           {e.mois.a_un_plan && <Bouton icone={<Printer size={15} />} onClick={() => { setOnglet("grille"); setTimeout(() => window.print(), 50); }}>Imprimer A4</Bouton>}
           {e.mois.a_un_plan && <Bouton icone={<FileSpreadsheet size={15} />} onClick={() => setVue("tipee")}>Vue tipee</Bouton>}
           {nbInterim > 0 && <Bouton icone={<Mail size={15} />} onClick={() => setVue("mail")}>Mail d'intérim</Bouton>}
+          <Bouton icone={<Palmtree size={15} />} onClick={() => setVacances(true)}>Poser des vacances</Bouton>
           <Bouton variante={e.mois.a_un_plan ? undefined : "primary"} icone={e.mois.a_un_plan ? <RotateCcw size={15} /> : <Sparkles size={15} />} onClick={generer} chargement={!!gen}>
             {e.mois.a_un_plan ? "Recalculer" : "Générer le planning"}
           </Bouton>
@@ -229,6 +232,8 @@ export default function Planning() {
       {onglet === "historique" && <Historique base={base} onEtat={onEtat} />}
 
       {sel && onglet === "grille" && <Panneau e={e} base={base} selection={sel} onFermer={() => setSel(null)} onEtat={setE} />}
+      {vacances && <ModaleVacances maisonId={maison.id} personnes={e.lignes.map((l) => ({ id: l.id, nom: l.nom }))}
+        du0={`${annee}-${String(mois).padStart(2, "0")}-01`} onFermer={() => setVacances(false)} onFait={charger} />}
       {modif && <Modification genre={modif} e={e} base={base} onFermer={() => setModif(null)} onEtat={setE} />}
       {gen && (
         <Modale titre="Le moteur construit le planning" sous="Il cherche, parmi des milliards de plannings, celui qui respecte toutes les règles, priorité par priorité." onFermer={arreterCalcul}

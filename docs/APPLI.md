@@ -43,6 +43,12 @@ Pour travailler sur les pages (il faut Node) : `cd web && npm install && npm run
 - Pour les autres cases, le moteur prend d'abord un remplaçant (`remplacants_dabord`). Un fixe n'est déplacé que si aucun remplaçant ne peut. L'intérim reste le dernier recours.
 - Une base créée avant ce réglage reçoit la nouvelle colonne toute seule au démarrage (`base.mettre_a_niveau`), sans rien perdre.
 
+## Les vacances posées d'avance
+
+- Bouton « Poser des vacances » (page du mois et « Suivi sur 12 mois ») : une personne, un premier et un dernier jour. Ça marche sur plusieurs mois et pour des mois pas encore faits (routes `/api/maisons/{id}/vacances`).
+- Un jour où la personne a déjà une case dans un planning n'est pas touché : l'appli le signale et renvoie vers « Quelqu'un est absent ».
+- Remplaçants : le quota qui reste se répartit sur les mois travaillés seulement (`traduction.parts_des_mois`). Trois mois de vacances sur douze : le quota se répartit sur neuf mois.
+
 ## Réglages (variables d'environnement)
 
 | Variable | Sens | Par défaut |

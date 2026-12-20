@@ -11,6 +11,7 @@ Toutes les durées sont en minutes entières.
 from __future__ import annotations
 
 import calendar
+from fractions import Fraction
 import datetime as dt
 from dataclasses import dataclass, field
 
@@ -107,6 +108,20 @@ def mois_restants(annee: int, mois: int, fin_contrat: str | None) -> int:
     return max(1, fin - mois + 1)
 
 
+def parts_des_mois(annee: int, mois: int, fin_contrat: str | None, vacances_annee: dict[int, list] | None) -> list[Fraction]:
+    """
+    Pour chaque mois qui reste (celui-ci compris), la part où la personne n'est pas en vacances :
+    1 pour un mois entier, 0 pour un mois tout en vacances, 1/2 pour un mois à moitié en vacances.
+    """
+    vac = vacances_annee or {}
+    parts = []
+    for mo in range(mois, mois + mois_restants(annee, mois, fin_contrat)):
+        nd = calendar.monthrange(annee, mo)[1]
+        pris = len({int(j) for j in vac.get(mo, []) if 1 <= int(j) <= nd})
+        parts.append(Fraction(nd - pris, nd))
+    return parts
+
+
 @dataclass
 class Objectif:
     """Ce qu'une personne doit faire ce mois, avec le détail du calcul (pour l'afficher)."""
@@ -145,7 +160,9 @@ def minutes_personne(plan_db: dict, personne_id: int) -> int:
     return tot + plan_db.get("credits", {}).get(str(personne_id), 0)
 
 
-def objectif(maison: Maison, m: Mois, p: Personne, plans: dict | None = None) -> Objectif:
+def objectif(maison: Maison, m: Mois, p: Personne, plans: dict | None = None,
+             saisies_annee: dict | None = None) -> Objectif:
+    """`saisies_annee` : {mois: saisies} des autres mois de l'année (pour voir les vacances posées d'avance)."""
     r = reglages(maison)
     vj = valeur_jour(maison)
     s = saisie(m, p)
@@ -185,12 +202,25 @@ def objectif(maison: Maison, m: Mois, p: Personne, plans: dict | None = None) ->
     reste_annee = max(0, quota - fait)
     restants = mois_restants(m.annee, m.mois, p.fin_contrat)
     volume = p.volume_mois
-    ry = plafond_du_mois(quota, fait, restants, volume)
-    rythme = ry["rythme"]
+    # Les vacances posées d'avance : le quota qui reste se répartit sur les mois (ou parts de mois) travaillés.
+    vac = {mo: (sa or {}).get(str(p.id), {}).get("vacances", []) for mo, sa in (saisies_annee or {}).items()}
+    vac[m.mois] = s.get("vacances", [])
+    parts = parts_des_mois(m.annee, m.mois, p.fin_contrat, vac)
+    travailles = sum(parts)
+    if parts[0] > 0:
+        ry = plafond_du_mois(quota, fait, travailles / parts[0], volume)
+        rythme = ry["rythme"]
+    else:                                        # tout le mois en vacances : rien à faire ce mois
+        ry, rythme = {"message": "ok"}, 0
     maximum = min(reste_annee, rythme, volume + r["depassement_volume_remplacant"])
     detail = [f"Volume habituel : {hm(volume)} par mois",
-              f"Quota de l'année : {hm(fait)} faites sur {hm(quota)}, il reste {hm(reste_annee)}",
-              f"Rythme pour finir l'année dans le quota : {hm(rythme)} par mois sur {restants} mois"]
+              f"Quota de l'année : {hm(fait)} faites sur {hm(quota)}, il reste {hm(reste_annee)}"]
+    if travailles == restants:
+        detail.append(f"Rythme pour finir l'année dans le quota : {hm(rythme)} par mois sur {restants} mois")
+    else:
+        nb = f"{float(travailles):.1f}".replace(".", ",").replace(",0", "")
+        detail.append(f"Rythme pour finir l'année dans le quota : {hm(rythme)} ce mois "
+                      f"({nb} mois travaillés sur les {restants} qui restent, vacances enlevées)")
     cible = min(volume, maximum)
     credit = len(jours_off) * 0       # un remplaçant à l'heure n'a pas de crédit de vacances
     # Fenêtre [0, volume] : un remplaçant sous son volume n'est pas pénalisé autant qu'un fixe sous son dû.
@@ -216,7 +246,8 @@ def hm(minutes: int | None, signe: bool = False) -> str:
 class Traducteur:
     """Fabrique le problème en numéros pour un mois, et relit le planning rendu."""
 
-    def __init__(self, maison: Maison, m: Mois, plans_annee: dict | None = None, mois_avant: Mois | None = None):
+    def __init__(self, maison: Maison, m: Mois, plans_annee: dict | None = None, mois_avant: Mois | None = None,
+                 saisies_annee: dict | None = None):
         self.maison, self.m = maison, m
         self.r = reglages(maison)
         self.postes: list[Poste] = [p for p in maison.postes if p.actif]
@@ -229,7 +260,8 @@ class Traducteur:
         self.feries = feries(maison, m.annee, m.mois)
         self.plans_annee = plans_annee or {}
         self.mois_avant = mois_avant
-        self.objectifs = {p.id: objectif(maison, m, p, self.plans_annee) for p in self.personnes}
+        self.saisies_annee = saisies_annee or {}
+        self.objectifs = {p.id: objectif(maison, m, p, self.plans_annee, self.saisies_annee) for p in self.personnes}
         # Les besoins : un par poste qui en a un.
         self.besoin_de_poste: dict[int, int] = {}
         for p in self.postes:

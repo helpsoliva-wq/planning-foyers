@@ -203,6 +203,49 @@ def test_base_plus_ancienne_mise_a_niveau(tmp_path):
     assert base.mettre_a_niveau(moteur) == []
 
 
+def test_vacances_posees_d_avance(client, maison):
+    """Des vacances sur plusieurs mois pas encore faits : notées partout, et le rythme du remplaçant en tient compte."""
+    mid = maison["id"]
+    e = client.get(f"/api/maisons/{mid}/mois/2027/2").json()
+    li = next(x for x in e["lignes"] if x["statut"] == "remplacant")
+    rythme_avant = li["rythme"]
+    r = client.post(f"/api/maisons/{mid}/vacances", json={"personne": li["id"], "du": "2027-03-01", "au": "2027-05-31"})
+    assert r.status_code == 200, r.text
+    assert r.json()["jours"] == 92 and r.json()["deja_planifies"] == []
+    per = [x for x in client.get(f"/api/maisons/{mid}/vacances/2027").json() if x["personne"] == li["id"]]
+    assert [(x["du"], x["au"], x["jours"]) for x in per] == [("2027-03-01", "2027-05-31", 92)]
+    assert per[0]["texte"] == "du 1 mars au 31 mai 2027"
+    avril = client.get(f"/api/maisons/{mid}/mois/2027/4").json()
+    assert next(x for x in avril["lignes"] if x["id"] == li["id"])["vacances"] == list(range(1, 31))
+    # 3 mois de vacances sur les 11 qui restent : le quota se répartit sur 8 mois au lieu de 11
+    e2 = client.get(f"/api/maisons/{mid}/mois/2027/2").json()
+    rythme_apres = next(x for x in e2["lignes"] if x["id"] == li["id"])["rythme"]
+    assert abs(rythme_apres - rythme_avant * 11 // 8) <= 2
+    su = client.get(f"/api/maisons/{mid}/suivi/2027").json()
+    ls = next(x for x in su["personnes"] if x["id"] == li["id"])
+    assert ls["mois"][3]["vacances"] == 30 and ls["mois_travailles"] == "7"       # mars à décembre moins 3 mois
+    # un jour où la personne a déjà une case : pas touché, et signalé
+    c = next(c for c in e["cases"] if c["personne"] == li["id"])
+    jour = f"2027-02-{c['jour']:02d}"
+    r = client.post(f"/api/maisons/{mid}/vacances", json={"personne": li["id"], "du": jour, "au": jour}).json()
+    assert r["jours"] == 0 and [d["date"] for d in r["deja_planifies"]] == [jour]
+    # on retire tout
+    r = client.post(f"/api/maisons/{mid}/vacances", json={"personne": li["id"], "du": "2027-03-01", "au": "2027-05-31",
+                                                          "retirer": True}).json()
+    assert r["jours"] == 92
+    assert not [x for x in client.get(f"/api/maisons/{mid}/vacances/2027").json() if x["personne"] == li["id"]]
+    e3 = client.get(f"/api/maisons/{mid}/mois/2027/2").json()
+    assert next(x for x in e3["lignes"] if x["id"] == li["id"])["rythme"] == rythme_avant
+
+
+def test_parts_des_mois():
+    from fractions import Fraction
+    from appli.traduction import parts_des_mois
+    assert parts_des_mois(2027, 10, None, {}) == [1, 1, 1]
+    assert parts_des_mois(2027, 10, None, {11: list(range(1, 31)), 12: list(range(1, 16))}) == [1, 0, Fraction(16, 31)]
+    assert parts_des_mois(2027, 10, "2027-11-30", {}) == [1, 1]
+
+
 def test_pourquoi(client, maison):
     mid = maison["id"]
     e = client.get(f"/api/maisons/{mid}/mois/2027/2").json()

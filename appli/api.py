@@ -29,7 +29,7 @@ from .feries import feries_vaud
 from .phrases import MOIS
 from .securite import (DUREE_CODE, DUREE_SESSION, code, empreinte, empreinte_code, envoyer_code, jeton,
                        verifier_mot_de_passe)
-from .traduction import PRIORITES_DEFAUT, REGLAGES_DEFAUT, a_faire_calcule, reglages, valeur_jour
+from .traduction import PRIORITES_DEFAUT, REGLAGES_DEFAUT, a_faire_calcule, parts_des_mois, reglages, valeur_jour
 from .traduction import feries as feries_du_mois_maison
 
 journal = logging.getLogger("planning.api")
@@ -731,6 +731,95 @@ def annuler(mid: int, an: int, mo: int, hid: int, u: Utilisateur = Depends(utili
     return e
 
 
+# ---------------------------------------------------------------------------------------- vacances posées d'avance
+def _texte_periode(du: dt.date, au: dt.date) -> str:
+    if du == au:
+        return f"le {du.day} {MOIS[du.month - 1]} {du.year}"
+    if (du.year, du.month) == (au.year, au.month):
+        return f"du {du.day} au {au.day} {MOIS[au.month - 1]} {au.year}"
+    if du.year == au.year:
+        return f"du {du.day} {MOIS[du.month - 1]} au {au.day} {MOIS[au.month - 1]} {au.year}"
+    return f"du {du.day} {MOIS[du.month - 1]} {du.year} au {au.day} {MOIS[au.month - 1]} {au.year}"
+
+
+def periodes_de_vacances(s: Session, m: Maison, annee: int) -> list[dict]:
+    """Les vacances de chacun, regroupées en périodes (du … au …), pour celles qui touchent l'année demandée."""
+    rows = s.scalars(select(Mois).where(Mois.maison_id == m.id, Mois.annee.in_([annee - 1, annee, annee + 1]))).all()
+    sortie = []
+    for p in [p for p in m.personnes if p.actif]:
+        jours = sorted({dt.date(x.annee, x.mois, int(j)) for x in rows
+                        for j in (x.saisies or {}).get(str(p.id), {}).get("vacances", [])
+                        if 1 <= int(j) <= calendar.monthrange(x.annee, x.mois)[1]})
+        debut = fin = None
+        for j in jours + [None]:
+            if j is not None and fin is not None and j == fin + dt.timedelta(days=1):
+                fin = j
+                continue
+            if debut is not None and (debut.year == annee or fin.year == annee):
+                sortie.append({"personne": p.id, "nom": p.nom_complet, "statut": p.statut, "du": debut.isoformat(),
+                               "au": fin.isoformat(), "jours": (fin - debut).days + 1, "texte": _texte_periode(debut, fin)})
+            debut = fin = j
+    sortie.sort(key=lambda x: (x["du"], x["nom"]))
+    return sortie
+
+
+@app.get("/api/maisons/{mid}/vacances/{an}")
+def lire_vacances(mid: int, an: int, u: Utilisateur = Depends(utilisateur), s: Session = Depends(db)):
+    return periodes_de_vacances(s, maison_de(s, u, mid), an)
+
+
+@app.post("/api/maisons/{mid}/vacances")
+def poser_vacances(mid: int, d: dict = Body(...), u: Utilisateur = Depends(utilisateur), s: Session = Depends(db)):
+    """
+    Pose (ou retire) des vacances d'une date à une autre, même sur plusieurs mois et pour des mois pas encore faits.
+    Un jour où la personne a déjà une case dans un planning n'est pas touché : il est rendu dans « deja_planifies ».
+    """
+    m = maison_de(s, u, mid)
+    p = next((x for x in m.personnes if x.actif and x.id == _entier(d.get("personne"))), None)
+    if p is None:
+        raise HTTPException(400, "Choisissez une personne.")
+    try:
+        du, au = dt.date.fromisoformat(str(d.get("du"))), dt.date.fromisoformat(str(d.get("au") or d.get("du")))
+    except ValueError:
+        raise HTTPException(400, "Choisissez le premier et le dernier jour.")
+    if au < du:
+        raise HTTPException(400, "Le dernier jour est avant le premier.")
+    if (au - du).days > 366:
+        raise HTTPException(400, "Pas plus d'un an à la fois.")
+    retirer = bool(d.get("retirer"))
+    par_mois: dict[tuple[int, int], list[int]] = {}
+    j = du
+    while j <= au:
+        par_mois.setdefault((j.year, j.month), []).append(j.day)
+        j += dt.timedelta(days=1)
+    symboles = {x.id: x.symbole for x in m.postes}
+    change, deja = 0, []
+    for (an, mo), jours in par_mois.items():
+        x = mois_de(s, m, an, mo)
+        avant = service.instantane(x)
+        sa = dict((x.saisies or {}).get(str(p.id), {}))
+        vac = set(sa.get("vacances", []))
+        if retirer:
+            nouv = vac - set(jours)
+        else:
+            pris = {c["jour"]: c for c in (x.plan or {}).get("cases", []) if c["personne"] == p.id}
+            for jr in jours:
+                if jr in pris:
+                    deja.append({"date": dt.date(an, mo, jr).isoformat(), "annee": an, "mois": mo, "jour": jr,
+                                 "nom_mois": MOIS[mo - 1], "symbole": symboles.get(pris[jr].get("poste"), "horaire spécial")})
+            nouv = vac | {jr for jr in jours if jr not in pris}
+        if nouv == vac:
+            continue
+        change += len(nouv ^ vac)
+        sa["vacances"] = sorted(nouv)
+        x.saisies = {**(x.saisies or {}), str(p.id): sa}
+        fait = "retirées" if retirer else "posées"
+        service.noter(s, x, u.email, f"Vacances {fait} : {p.nom_complet}, {_texte_periode(du, au)}", avant)
+    s.commit()
+    return {"nom": p.nom_complet, "texte": _texte_periode(du, au), "retirer": retirer, "jours": change,
+            "deja_planifies": deja, "periodes": periodes_de_vacances(s, m, du.year)}
+
+
 # ---------------------------------------------------------------------------------------- suivi sur 12 mois
 @app.get("/api/maisons/{mid}/suivi/{an}")
 def suivi(mid: int, an: int, u: Utilisateur = Depends(utilisateur), s: Session = Depends(db)):
@@ -758,6 +847,14 @@ def suivi(mid: int, an: int, u: Utilisateur = Depends(utilisateur), s: Session =
             plan_total = sum(x["minutes"] or 0 for x in mois_l if x["mois"] > depuis)
             ligne.update({"quota": r["quota_annuel_remplacant"], "fait": base + plan_total, "volume": p.volume_mois,
                           "base_tipee": base, "base_tipee_au": p.heures_annee_au})
+            # Le rythme possible pour les mois pas encore faits, vacances posées d'avance enlevées.
+            prochain = next((x["mois"] for x in mois_l if x["mois"] > depuis and x["minutes"] is None), None)
+            if prochain is not None:
+                vac = {mo: (x.saisies or {}).get(str(p.id), {}).get("vacances", []) for mo, x in rows.items()}
+                travailles = sum(parts_des_mois(an, prochain, p.fin_contrat, vac))
+                reste = max(0, r["quota_annuel_remplacant"] - base - plan_total)
+                ligne["mois_travailles"] = f"{float(travailles):.1f}".replace(".", ",").replace(",0", "")
+                ligne["rythme"] = int(reste // travailles) // 60 * 60 if travailles > 0 else 0     # à l'heure entière
         personnes.append(ligne)
     # Semaines tendues : trop de monde en vacances la même semaine.
     tendues = []

@@ -33,8 +33,15 @@ def mois_precedent(s: Session, maison: Maison, m: Mois) -> Mois | None:
     return s.scalar(select(Mois).where(Mois.maison_id == maison.id, Mois.annee == an, Mois.mois == mo))
 
 
+def saisies_de_l_annee(s: Session, maison: Maison, annee: int) -> dict:
+    """{mois: saisies} de l'année : sert à voir les vacances posées d'avance dans les mois qui viennent."""
+    rows = s.scalars(select(Mois).where(Mois.maison_id == maison.id, Mois.annee == annee)).all()
+    return {r.mois: (r.saisies or {}) for r in rows}
+
+
 def traducteur(s: Session, maison: Maison, m: Mois) -> Traducteur:
-    return Traducteur(maison, m, plans_de_l_annee(s, maison, m.annee), mois_precedent(s, maison, m))
+    return Traducteur(maison, m, plans_de_l_annee(s, maison, m.annee), mois_precedent(s, maison, m),
+                      saisies_de_l_annee(s, maison, m.annee))
 
 
 def appeler(maison: Maison, action: str, message: dict, delai: float = 300):
