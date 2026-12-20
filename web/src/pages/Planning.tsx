@@ -5,7 +5,7 @@ import {
   Mail, Palmtree, Pencil, Printer, RotateCcw, ShieldAlert, ShieldCheck, Sparkles, Table2, Timer, UserMinus, UserRoundCheck, Wand2,
 } from "lucide-react";
 import { api, arreterTravail, attendreTravail } from "../api";
-import { Alerte, Badge, Barre, Bouton, Carte, Chargement, Modale, Panne, useToast } from "../components/ui";
+import { Alerte, Badge, Barre, Bouton, Carte, Chargement, Modale, Panne, Segment, useToast } from "../components/ui";
 import { useMaison } from "../contexte";
 import type { EtatMois, ListeTipee } from "../types";
 import { MOIS, copier, couleurTexte, heure, hm, moisSuivant } from "../util";
@@ -30,7 +30,8 @@ export default function Planning() {
   const [e, setE] = useState<EtatMois | null>(null);
   const [onglet, setOnglet] = useState<Onglet>("grille");
   const [sel, setSel] = useState<Selection>(null);
-  const [gen, setGen] = useState<{ travail: number; fraction: number; prevu: number; ecoule: number } | null>(null);
+  const [gen, setGen] = useState<{ travail: number; fraction: number; prevu: number; ecoule: number; etape?: string } | null>(null);
+  const [nbMois, setNbMois] = useState(1);
   const [panne, setPanne] = useState("");
   const arrete = useRef(false);
   const [modif, setModif] = useState<Genre | null>(null);
@@ -63,22 +64,36 @@ export default function Planning() {
     }
   }, [params, e, setParams, base, toast]);
 
-  async function generer() {
+  async function generer(nombre = 1) {
     setBlocages(null);
+    const suite = nombre > 1;
     try {
-      const { travail } = await api.post<{ travail: number }>(`${base}/generer`, { garder_verrous: true });
+      const { travail } = suite
+        ? await api.post<{ travail: number }>(`${base}/generer_suite`, { nombre })
+        : await api.post<{ travail: number }>(`${base}/generer`, { garder_verrous: true });
       arrete.current = false;
       setGen({ travail, fraction: 0, prevu: 0, ecoule: 0 });
-      const r = await attendreTravail<{ statut: string; blocages?: string[]; duree?: number }>(travail, (f, t) => setGen({ travail, fraction: f, prevu: t.duree_prevue, ecoule: t.ecoule }));
+      type Fin = { statut: string; blocages?: string[]; duree?: number; faits?: string[]; gardes?: string[]; bloque?: string; en_cours?: string; rang?: number; nombre?: number };
+      const r = await attendreTravail<Fin>(travail, (f, t) => setGen({
+        travail, fraction: f, prevu: t.duree_prevue, ecoule: t.ecoule,
+        etape: t.resultat?.en_cours ? `${t.resultat.en_cours} (mois ${t.resultat.rang} sur ${t.resultat.nombre})` : undefined,
+      }));
+      const faits = r.faits ?? [], gardes = r.gardes ?? [];
+      const dejaFaits = gardes.length ? ` Déjà faits, pas touchés : ${gardes.join(", ")}.` : "";
       if (r.statut !== "OK") {
-        setBlocages(r.blocages?.length ? r.blocages : ["Aucun planning ne respecte toutes les règles obligatoires. Vérifiez les heures maximum, les postes de chacun et les absences."]);
+        const debut = suite && r.bloque ? [`Blocage sur ${r.bloque}.${faits.length ? ` Les mois faits avant sont gardés : ${faits.join(", ")}.` : ""}`] : [];
+        setBlocages([...debut, ...(r.blocages?.length ? r.blocages : ["Aucun planning ne respecte toutes les règles obligatoires. Vérifiez les heures maximum, les postes de chacun et les absences."])]);
+      } else if (suite) {
+        toast(faits.length ? `${faits.length} mois faits : ${faits.join(", ")}. Chaque mois reste modifiable.${dejaFaits}` : `Rien à faire.${dejaFaits}`);
+        setOnglet("grille");
       } else {
         toast(`Planning généré en ${Math.round(r.duree ?? 0)} secondes. Contrôle refait.`);
         setOnglet("grille");
       }
       await charger();
     } catch (x) {
-      if (arrete.current) toast("Calcul arrêté. Rien n'a été changé."); else toast((x as Error).message, true);
+      if (arrete.current) { toast(suite ? "Calcul arrêté. Les mois déjà finis sont gardés." : "Calcul arrêté. Rien n'a été changé."); await charger().catch(() => undefined); }
+      else toast((x as Error).message, true);
     }
     setGen(null);
   }
@@ -147,7 +162,7 @@ export default function Planning() {
           {e.mois.a_un_plan && <Bouton icone={<FileSpreadsheet size={15} />} onClick={() => setVue("tipee")}>Vue tipee</Bouton>}
           {nbInterim > 0 && <Bouton icone={<Mail size={15} />} onClick={() => setVue("mail")}>Mail d'intérim</Bouton>}
           <Bouton icone={<Palmtree size={15} />} onClick={() => setVacances(true)}>Poser des vacances</Bouton>
-          <Bouton variante={e.mois.a_un_plan ? undefined : "primary"} icone={e.mois.a_un_plan ? <RotateCcw size={15} /> : <Sparkles size={15} />} onClick={generer} chargement={!!gen}>
+          <Bouton variante={e.mois.a_un_plan ? undefined : "primary"} icone={e.mois.a_un_plan ? <RotateCcw size={15} /> : <Sparkles size={15} />} onClick={() => generer()} chargement={!!gen}>
             {e.mois.a_un_plan ? "Recalculer" : "Générer le planning"}
           </Bouton>
           {e.mois.a_un_plan && e.mois.etat !== "valide" && <Bouton variante="primary" icone={<CheckCircle2 size={15} />} disabled={e.fautes.length > 0} title={e.fautes.length ? "Un planning avec une faute ne peut pas être validé" : undefined} onClick={valider}>Valider</Bouton>}
@@ -217,8 +232,13 @@ export default function Planning() {
               <h2 className="mt-12" style={{ color: "var(--ink)" }}>Le planning de {MOIS[mois - 1]} n'existe pas encore</h2>
               <p className="mt-8" style={{ maxWidth: 520, margin: "8px auto 0" }}>1. Entrez les vacances et les compteurs de tipee (onglet « Vacances et compteurs »). 2. Générez : le moteur construit le mois en respectant la CCT et vos règles.</p>
               <div className="row mt-16" style={{ justifyContent: "center" }}>
+                <span className="small strong">Combien de mois d'un coup ?</span>
+                <Segment valeur={nbMois} onChange={setNbMois} options={[1, 2, 3, 4].map((n) => ({ v: n, l: `${n} mois` }))} />
+              </div>
+              {nbMois > 1 && <p className="muted small mt-8">De {MOIS[mois - 1]} à {MOIS[moisSuivant(annee, mois, nbMois - 1)[1] - 1]}. Un mois déjà fait n'est pas touché. Vous pourrez tout modifier ensuite.</p>}
+              <div className="row mt-16" style={{ justifyContent: "center" }}>
                 <Bouton onClick={() => setOnglet("saisies")}>Vacances et compteurs</Bouton>
-                <Bouton variante="primary" icone={<Sparkles size={15} />} onClick={generer}>Générer le planning</Bouton>
+                <Bouton variante="primary" icone={<Sparkles size={15} />} onClick={() => generer(nbMois)}>{nbMois > 1 ? `Générer ${nbMois} mois` : "Générer le planning"}</Bouton>
                 <Bouton variante="ghost" onClick={() => setCollage(true)}>J'ai déjà mon planning : le coller</Bouton>
                 <Bouton variante="ghost" onClick={async () => setE(await api.post<EtatMois>(`${base}/vider`))}>ou le saisir à la main</Bouton>
               </div>
@@ -241,7 +261,7 @@ export default function Planning() {
           <div className="col gap-12" style={{ padding: "12px 0 8px" }}>
             <Barre fraction={gen.fraction} />
             <div className="row small muted">
-              <span className="grow">{gen.prevu && gen.ecoule > gen.prevu + 10 ? "C'est un peu plus long que prévu. Encore quelques instants…" : "CCT, besoins, heures de chacun, week-ends, préférences…"}</span>
+              <span className="grow">{gen.etape ? `En ce moment : ${gen.etape}. ` : ""}{gen.prevu && gen.ecoule > gen.prevu + 10 ? "C'est un peu plus long que prévu. Encore quelques instants…" : "CCT, besoins, heures de chacun, week-ends, préférences…"}</span>
               <span>environ {gen.prevu} s</span>
             </div>
           </div>

@@ -23,6 +23,20 @@ def _etat(tid: int) -> str | None:
         return t.etat if t else None
 
 
+def en_cours(tid: int) -> bool:
+    """Le calcul n'a pas été arrêté (à regarder entre deux étapes d'un long calcul)."""
+    return _etat(tid) == "en_cours"
+
+
+def avancer(tid: int, info: dict) -> None:
+    """Note où en est un long calcul (lu par la page pendant qu'elle attend)."""
+    with session() as s:
+        t = s.get(Travail, tid)
+        if t and t.etat == "en_cours":
+            t.resultat = info
+            s.commit()
+
+
 def _finir(s, tid: int, erreur: str) -> None:
     t = s.get(Travail, tid)
     if t and t.etat == "en_cours":
@@ -48,8 +62,11 @@ def trop_long(t: Travail, ecoule: float) -> bool:
     return t.etat == "en_cours" and ecoule > 3 * t.duree_prevue + 120
 
 
-def lancer(maison_id: int, mois_id: int | None, genre: str, duree: int, fonction) -> int:
-    """`fonction(s)` reçoit une session et rend le résultat (un dict) ; elle peut lever ErreurMetier."""
+def lancer(maison_id: int, mois_id: int | None, genre: str, duree: int, fonction, avec_numero: bool = False) -> int:
+    """
+    `fonction(s)` reçoit une session et rend le résultat (un dict) ; elle peut lever ErreurMetier.
+    Avec `avec_numero`, elle reçoit aussi le numéro du calcul : `fonction(s, tid)` (pour `avancer` et `en_cours`).
+    """
     with session() as s:
         t = Travail(maison_id=maison_id, mois_id=mois_id, genre=genre, duree_prevue=duree)
         s.add(t)
@@ -60,7 +77,7 @@ def lancer(maison_id: int, mois_id: int | None, genre: str, duree: int, fonction
         from .service import ErreurMetier
         with session() as s:
             try:
-                res = fonction(s)
+                res = fonction(s, tid) if avec_numero else fonction(s)
                 if _etat(tid) != "en_cours":    # arrêté pendant le calcul : on ne garde rien
                     s.rollback()
                     return

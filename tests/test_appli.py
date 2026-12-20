@@ -475,3 +475,25 @@ def test_coller_autre_chose_qu_un_planning(client):
     mid = client.post("/api/maisons", json={"nom": "Maison du Pré"}).json()["id"]
     r = client.post(f"/api/maisons/{mid}/coller", json={"annee": 2027, "mois": 2, "texte": "Bonjour,\nvoici mes notes du jour."})
     assert r.status_code == 400 and "planning" in r.json()["detail"]
+
+
+def test_plusieurs_mois_d_un_coup(client, maison):
+    """Trois mois à la suite : un mois déjà fait est gardé, les autres sont créés, sans faute."""
+    mid = maison["id"]
+    avant = client.get(f"/api/maisons/{mid}/mois/2027/2").json()
+    tid = client.post(f"/api/maisons/{mid}/mois/2027/2/generer_suite", json={"nombre": 3}).json()["travail"]
+    t = attendre(client, tid, 180)
+    assert t["etat"] == "fini", t
+    r = t["resultat"]
+    assert r["statut"] == "OK", r
+    assert sorted(r["faits"] + r["gardes"]) == sorted(["février 2027", "mars 2027", "avril 2027"])
+    if avant["cases"]:
+        assert "février 2027" in r["gardes"]
+        assert client.get(f"/api/maisons/{mid}/mois/2027/2").json()["cases"] == avant["cases"]
+    for mo in (3, 4):
+        e = client.get(f"/api/maisons/{mid}/mois/2027/{mo}").json()
+        assert e["cases"] and e["fautes"] == [], (mo, e["fautes"][:3])
+    # relancé : tout est déjà fait, rien n'est touché
+    tid = client.post(f"/api/maisons/{mid}/mois/2027/2/generer_suite", json={"nombre": 3}).json()["travail"]
+    t = attendre(client, tid, 60)
+    assert t["resultat"]["faits"] == [] and len(t["resultat"]["gardes"]) == 3

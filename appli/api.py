@@ -445,6 +445,47 @@ def lire_travail(tid: int, u: Utilisateur = Depends(utilisateur), s: Session = D
     return _travail(t)
 
 
+@app.post("/api/maisons/{mid}/mois/{an}/{mo}/generer_suite")
+def generer_suite(mid: int, an: int, mo: int, d: dict = Body(default={}), u: Utilisateur = Depends(utilisateur),
+                  s: Session = Depends(db)):
+    """
+    Plusieurs mois d'un coup, l'un après l'autre (chaque mois part de la fin du précédent).
+    Un mois qui a déjà un planning est gardé tel quel. Chaque mois fini est enregistré tout de suite :
+    si on arrête, ou si un mois bloque, les mois déjà faits restent.
+    """
+    m = maison_de(s, u, mid)
+    x = mois_de(s, m, an, mo)
+    t = service.traducteur(s, m, x)
+    if not t.postes or not t.personnes:
+        raise service.ErreurMetier("Il faut au moins un poste et une personne pour générer le planning.")
+    nombre = min(6, max(1, _entier(d.get("nombre"), 3)))
+    liste = [((an * 12 + mo - 1 + k) // 12, (an * 12 + mo - 1 + k) % 12 + 1) for k in range(nombre)]
+    email = u.email
+
+    def faire(s2: Session, tid: int):
+        m2 = s2.get(Maison, mid)
+        faits, gardes = [], []
+        for k, (a, b) in enumerate(liste):
+            if not travaux.en_cours(tid):
+                break
+            x2 = mois_de(s2, m2, a, b)
+            nom = f"{MOIS[b - 1]} {a}"
+            if (x2.plan or {}).get("cases"):
+                gardes.append(nom)
+                continue
+            travaux.avancer(tid, {"en_cours": nom, "rang": k + 1, "nombre": nombre})
+            r = service.generer(s2, m2, x2, email, True)
+            if r.get("statut") != "OK":
+                s2.rollback()
+                return {"statut": r.get("statut"), "blocages": r.get("blocages", []), "bloque": nom,
+                        "faits": faits, "gardes": gardes}
+            s2.commit()
+            faits.append(nom)
+        return {"statut": "OK", "faits": faits, "gardes": gardes}
+
+    return {"travail": travaux.lancer(m.id, x.id, "generer_suite", service.duree_calcul(t) * nombre, faire, avec_numero=True)}
+
+
 @app.post("/api/travaux/{tid}/arreter")
 def arreter_travail(tid: int, u: Utilisateur = Depends(utilisateur), s: Session = Depends(db)):
     t = s.get(Travail, tid)

@@ -49,6 +49,11 @@ Pour travailler sur les pages (il faut Node) : `cd web && npm install && npm run
 - Un jour où la personne a déjà une case dans un planning n'est pas touché : l'appli le signale et renvoie vers « Quelqu'un est absent ».
 - Remplaçants : le quota qui reste se répartit sur les mois travaillés seulement (`traduction.parts_des_mois`). Trois mois de vacances sur douze : le quota se répartit sur neuf mois.
 
+## Plusieurs mois d'un coup
+
+- Sur un mois vide : « Combien de mois d'un coup ? » (1 à 4), puis « Générer N mois » (route `generer_suite`). Les mois sont faits l'un après l'autre, chacun part de la fin du précédent.
+- Un mois qui a déjà un planning n'est pas touché. Chaque mois fini est enregistré tout de suite : si on arrête ou si un mois bloque, les mois déjà faits restent.
+
 ## Réglages (variables d'environnement)
 
 | Variable | Sens | Par défaut |
