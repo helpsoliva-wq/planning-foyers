@@ -139,6 +139,12 @@ class Phrases:
                 texte = f"{qui} : même poste deux jours de suite ({quand})."
             elif code == "P13":
                 texte = f"{qui} : une case bloquée a été retirée ou changée ({quand})."
+            elif code == "P8":
+                texte = f"{qui} : la répartition voulue entre ses postes n'est pas respectée (voir sa fiche dans « L'équipe »)."
+            elif code == "P12":
+                texte = f"{qui} n'a pas son bloc de jours libres de suite ce mois (voir sa fiche dans « L'équipe »)."
+            elif code == "P5":
+                texte = f"{qui} n'a pas ses jours de repos après ses longues journées" + (f" ({quand})" if quand else "") + "."
             elif code == "DOUBLE":
                 texte = f"{qui} a deux cases le {quand}."
             elif qui:

@@ -52,12 +52,12 @@ export default function Modification({ genre, e, base, onFermer, onEtat }: { gen
   const [erreur, setErreur] = useState("");
   const [applique, setApplique] = useState(false);
 
-  const titres: Record<Genre, string> = { absent: "Absent", besoin: "Changement de besoin", presence: "Présence requise", echange: "Échange" };
+  const titres: Record<Genre, string> = { absent: "Quelqu'un est absent", besoin: "Plus ou moins de monde un jour", presence: "Quelqu'un doit être là", echange: "Échanger deux personnes" };
   const sous: Record<Genre, string> = {
-    absent: "Aucun motif n'est demandé ni gardé. Les heures prévues de la personne comptent comme faites.",
-    besoin: "Un parent donne ses dates, un résident rentre en famille, une sortie : le nombre de personnes change ces jours-là.",
-    presence: "Un rendez-vous, un colloque : telle personne, ou une personne de référence, doit être là. Jamais de motif.",
-    echange: "Deux personnes échangent leurs cases du ou des jours choisis. L'appli dit tout de suite si c'est permis.",
+    absent: "Choisissez la personne et ses jours d'absence. L'appli propose 3 façons de la remplacer, en changeant le moins de cases possible. Aucun motif n'est demandé.",
+    besoin: "Certains jours, il faut plus ou moins de monde sur un poste. Exemple : un résident rentre dans sa famille le week-end, il ne faut personne sur son accompagnement. Ou une sortie : il faut 2 personnes au lieu de 1.",
+    presence: "Une personne doit travailler un jour précis. Exemple : elle accompagne un résident à un rendez-vous. L'appli s'arrange pour qu'elle soit là, et ajuste le reste. Aucun motif n'est demandé.",
+    echange: "Deux personnes échangent leurs journées. L'appli dit tout de suite si la CCT le permet.",
   };
 
   async function chercher() {
@@ -126,14 +126,19 @@ export default function Modification({ genre, e, base, onFermer, onEtat }: { gen
       ) : (
         <div className="grid-2" style={{ alignItems: "start" }}>
           <div className="col gap-16">
+            {genre !== "echange" && e.fautes.length > 0 && (
+              <Alerte type="warn">Ce planning a déjà {e.fautes.length} faute{e.fautes.length > 1 ? "s" : ""} (onglet « Contrôle »). Tant qu'elles sont là, l'appli ne peut pas proposer de solution propre. Corrigez-les, ou revenez en arrière dans « Historique ».</Alerte>
+            )}
             {genre === "presence" && (
-              <div className="seg" style={{ alignSelf: "flex-start" }}>
-                <button className={qui === "personne" ? "on" : ""} onClick={() => setQui("personne")}>Une personne</button>
-                <button className={qui === "referent" ? "on" : ""} onClick={() => setQui("referent")}>Une personne de référence</button>
-              </div>
+              <Champ label="Qui doit être là ?" aide={qui === "referent" ? "Le référent d'un poste = une personne qui connaît bien ce résident. On les coche dans « L'équipe », colonne « Référent·e »." : undefined}>
+                <div className="seg" style={{ alignSelf: "flex-start" }}>
+                  <button type="button" className={qui === "personne" ? "on" : ""} onClick={() => setQui("personne")}>Une personne précise</button>
+                  <button type="button" className={qui === "referent" ? "on" : ""} onClick={() => setQui("referent")}>Le référent d'un poste</button>
+                </div>
+              </Champ>
             )}
             {(genre === "absent" || genre === "echange" || (genre === "presence" && qui === "personne")) && (
-              <Champ label={genre === "echange" ? "Première personne" : "Personne"}>
+              <Champ label={genre === "echange" ? "Première personne" : genre === "absent" ? "Qui est absent ?" : "Quelle personne ?"}>
                 <select className="input" value={personne} onChange={(x) => setPersonne(x.target.value ? Number(x.target.value) : "")}>
                   <option value="">Choisir…</option>
                   {personnes.map((p) => <option key={p.id} value={p.id}>{p.nom}</option>)}
@@ -150,21 +155,21 @@ export default function Modification({ genre, e, base, onFermer, onEtat }: { gen
             )}
             {genre === "besoin" && (
               <>
-                <Champ label="Poste">
+                <Champ label="Sur quel poste ?">
                   <select className="input" value={poste} onChange={(x) => { const v = x.target.value ? Number(x.target.value) : ""; setPoste(v); }}>
                     <option value="">Choisir…</option>
                     {e.postes.map((p) => <option key={p.id} value={p.id}>{p.symbole}</option>)}
                   </select>
                 </Champ>
-                <Champ label="Nouveau besoin ces jours-là" aide={posteChoisi ? `Habituellement : ${Object.values(e.besoins[String(posteChoisi.id)] ?? {})[0] ?? 0} personne(s).` : undefined}>
-                  <div className="row">
-                    {[0, 1, 2, 3].map((n) => <button key={n} type="button" className={classes("btn", nombre === n && "btn-primary")} onClick={() => setNombre(n)}>{n === 0 ? "Personne" : `${n} pers.`}</button>)}
+                <Champ label="Combien de personnes faut-il ces jours-là ?" aide={posteChoisi ? `D'habitude sur ce poste : ${Object.values(e.besoins[String(posteChoisi.id)] ?? {})[0] ?? 0}.` : "0 = il ne faut personne."}>
+                  <div className="seg" style={{ alignSelf: "flex-start" }}>
+                    {[0, 1, 2, 3].map((n) => <button key={n} type="button" className={nombre === n ? "on" : ""} onClick={() => setNombre(n)}>{n}</button>)}
                   </div>
                 </Champ>
               </>
             )}
             {genre === "presence" && (
-              <Champ label={qui === "referent" ? "Accompagnement" : "Sur un poste précis (facultatif)"} aide={qui === "referent" ? "Le poste sera tenu ce jour-là par une de ses personnes de référence (cochées dans L'équipe)." : undefined}>
+              <Champ label={qui === "referent" ? "Pour quel poste ?" : "Sur quel poste ? (facultatif)"} aide={qui === "referent" ? "Ce jour-là, ce poste sera tenu par un de ses référents." : undefined}>
                 <select className="input" value={poste} onChange={(x) => setPoste(x.target.value ? Number(x.target.value) : "")}>
                   <option value="">{qui === "referent" ? "Choisir…" : "N'importe lequel"}</option>
                   {(qui === "referent" ? accompagnements : e.postes).map((p) => <option key={p.id} value={p.id}>{p.symbole}</option>)}
@@ -173,7 +178,7 @@ export default function Modification({ genre, e, base, onFermer, onEtat }: { gen
             )}
             {erreur && <Alerte type="danger">{erreur}</Alerte>}
           </div>
-          <Champ label={genre === "presence" ? "Jour" : genre === "echange" ? "Jour(s) à échanger" : "Jours"}>
+          <Champ label={genre === "presence" ? "Quel jour ?" : genre === "echange" ? "Quel(s) jour(s) échanger ?" : "Quels jours ?"}>
             <ChoixJours e={e} valeur={jours} onChange={setJours} un={genre === "presence"} />
           </Champ>
         </div>
@@ -183,7 +188,7 @@ export default function Modification({ genre, e, base, onFermer, onEtat }: { gen
 }
 
 function Solutions({ p, onValider }: { p: Proposition; onValider: (rang: number) => void }) {
-  if (!p.solutions.length) return <Alerte type="warn">Aucune solution trouvée dans le temps donné. Essayez sur moins de jours, ou placez à la main depuis la grille.</Alerte>;
+  if (!p.solutions.length) return <Alerte type="warn">L'appli n'a pas trouvé de solution qui respecte toutes les règles. Essayez avec moins de jours, ou changez la case à la main dans la grille.</Alerte>;
   return (
     <div className="col gap-12">
       <div className="row-wrap"><h3 className="grow">{p.titre}</h3></div>

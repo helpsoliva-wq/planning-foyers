@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   ArrowLeftRight, CalendarPlus, CheckCircle2, ChevronLeft, ChevronRight, ClipboardList, Copy, FileSpreadsheet, History,
-  Mail, Printer, RotateCcw, ShieldAlert, ShieldCheck, Sparkles, Table2, Timer, UserMinus, UserRoundCheck, Wand2,
+  Mail, Pencil, Printer, RotateCcw, ShieldAlert, ShieldCheck, Sparkles, Table2, Timer, UserMinus, UserRoundCheck, Wand2,
 } from "lucide-react";
 import { api, arreterTravail, attendreTravail } from "../api";
 import { Alerte, Badge, Barre, Bouton, Carte, Chargement, Modale, Panne, useToast } from "../components/ui";
@@ -38,6 +38,9 @@ export default function Planning() {
   const [tipee, setTipee] = useState<ListeTipee | null>(null);
   const [pinceau, setPinceau] = useState<number | "libre" | null>(null);
   const [semaineModele, setSemaineModele] = useState(1);
+  const [aLaMain, setALaMain] = useState<boolean | null>(null);       // null : selon l'origine du planning
+  const [confirmeCopie, setConfirmeCopie] = useState(false);
+  const [copieEnCours, setCopieEnCours] = useState(false);
   const base = `/maisons/${maison.id}/mois/${annee}/${mois}`;
 
   const charger = useCallback(async () => {
@@ -102,13 +105,19 @@ export default function Planning() {
   }
 
   async function copierSemaine() {
+    if (copieEnCours) return;
+    setCopieEnCours(true);
     try {
       setE(await api.post<EtatMois>(`${base}/copier-semaine`, { de: semaineModele }));
-      toast("Semaine recopiée sur tout le mois. Le contrôle a été refait.");
+      toast("Semaine recopiée sur tout le mois. Pour revenir en arrière : onglet « Historique ».");
     } catch (x) { toast((x as Error).message, true); }
+    setCopieEnCours(false);
+    setConfirmeCopie(false);
   }
   if (panne) return <Panne message={panne} onReessayer={ouvrir} />;
   if (!e) return <Chargement />;
+  // Un planning calculé par l'appli ne montre pas les outils de saisie à la main, sauf si on les demande.
+  const saisieOuverte = aLaMain ?? (e.mois.infos.origine === "saisi");
   const [pa, pm] = moisSuivant(annee, mois, -1), [sa, sm] = moisSuivant(annee, mois, 1);
   const nbInterim = e.manques.reduce((s, m) => s + m.nombre, 0);
   const limite = new Date(e.mois.date_limite + "T12:00");
@@ -144,10 +153,10 @@ export default function Planning() {
 
       {e.mois.a_un_plan && (
         <div className="barre-outils">
-          <Bouton icone={<UserMinus size={15} />} onClick={() => setModif("absent")}>Absent</Bouton>
-          <Bouton icone={<CalendarPlus size={15} />} onClick={() => setModif("besoin")}>Changement de besoin</Bouton>
-          <Bouton icone={<UserRoundCheck size={15} />} onClick={() => setModif("presence")}>Présence requise</Bouton>
-          <Bouton icone={<ArrowLeftRight size={15} />} onClick={() => setModif("echange")}>Échange</Bouton>
+          <Bouton icone={<UserMinus size={15} />} onClick={() => setModif("absent")}>Quelqu'un est absent</Bouton>
+          <Bouton icone={<CalendarPlus size={15} />} onClick={() => setModif("besoin")}>Plus ou moins de monde un jour</Bouton>
+          <Bouton icone={<UserRoundCheck size={15} />} onClick={() => setModif("presence")}>Quelqu'un doit être là</Bouton>
+          <Bouton icone={<ArrowLeftRight size={15} />} onClick={() => setModif("echange")}>Échanger deux personnes</Bouton>
           <div className="grow" />
           <span className="muted small">{e.mois.etat !== "valide" && joursAvant >= 0 ? `À communiquer d'ici le ${limite.toLocaleDateString("fr-CH", { day: "numeric", month: "long" })} (dans ${joursAvant} jour${joursAvant > 1 ? "s" : ""})` : ""}</span>
         </div>
@@ -169,9 +178,15 @@ export default function Planning() {
         <button className={onglet === "historique" ? "on" : ""} onClick={() => setOnglet("historique")}><History size={15} />Historique</button>
       </div>
 
-      {onglet === "grille" && e.mois.a_un_plan && (
+      {onglet === "grille" && e.mois.a_un_plan && !saisieOuverte && (
+        <div className="row ne-pas-imprimer" style={{ marginBottom: 10 }}>
+          <span className="muted small grow">Pour changer une case : cliquez dessus. Pour un absent ou un échange : les boutons du haut.</span>
+          <Bouton taille="sm" variante="ghost" icone={<Pencil size={13} />} onClick={() => setALaMain(true)}>Remplir à la main</Bouton>
+        </div>
+      )}
+      {onglet === "grille" && e.mois.a_un_plan && saisieOuverte && (
         <div className="card row-wrap ne-pas-imprimer" style={{ padding: "8px 12px", marginBottom: 12 }}>
-          <span className="small strong">Saisie rapide</span>
+          <span className="small strong">Remplir à la main</span>
           <span className="muted small">choisissez un symbole, puis cliquez sur les cases :</span>
           <div className="row gap-4">
             {e.postes.map((p) => (
@@ -183,11 +198,12 @@ export default function Planning() {
           </div>
           {pinceau !== null && <Bouton taille="sm" variante="ghost" onClick={() => setPinceau(null)}>Arrêter</Bouton>}
           <div className="grow" />
-          <span className="muted small">Copier la semaine du</span>
+          <span className="muted small">Recopier la semaine du</span>
           <select className="input input-sm" value={semaineModele} onChange={(x) => setSemaineModele(Number(x.target.value))}>
             {e.jours.filter((j) => j.js === 0 || j.jour === 1).map((j) => <option key={j.jour} value={j.jour}>{j.court} {j.jour}</option>)}
           </select>
-          <Bouton taille="sm" icone={<Copy size={13} />} onClick={copierSemaine}>sur tout le mois</Bouton>
+          <Bouton taille="sm" icone={<Copy size={13} />} onClick={() => setConfirmeCopie(true)}>sur tout le mois…</Bouton>
+          <Bouton taille="sm" variante="ghost" onClick={() => { setALaMain(false); setPinceau(null); }}>Fermer</Bouton>
         </div>
       )}
       {onglet === "grille" && (
@@ -224,6 +240,13 @@ export default function Planning() {
               <span>environ {gen.prevu} s</span>
             </div>
           </div>
+        </Modale>
+      )}
+      {confirmeCopie && (
+        <Modale titre="Recopier cette semaine sur tout le mois ?" onFermer={() => setConfirmeCopie(false)}
+          pied={<><Bouton onClick={() => setConfirmeCopie(false)}>Annuler</Bouton><Bouton variante="danger" chargement={copieEnCours} onClick={copierSemaine}>Oui, remplacer tout le mois</Bouton></>}>
+          <Alerte type="warn">Toutes les autres semaines du mois seront <strong>remplacées</strong> par la semaine du {semaineModele} {MOIS[mois - 1]}. C'est utile seulement pour remplir un planning vide.{e.mois.infos.origine === "genere" ? " Ce planning a été calculé par l'appli : le recopier va créer des fautes." : ""}</Alerte>
+          <div className="muted small mt-8">Vous pourrez revenir en arrière dans l'onglet « Historique ».</div>
         </Modale>
       )}
       {collage && (
