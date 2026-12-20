@@ -75,6 +75,7 @@ export type Maison = {
   premier_mois: string;
   espace_equipe: boolean;
   questionnaire_etape: number;
+  peut_regler?: boolean;       // faux pour une personne invitée : elle fait le planning, pas les réglages
   reglages: Reglages;
   priorites: string[];
   feries: { date: string; nom: string }[];
@@ -85,7 +86,7 @@ export type Maison = {
 export type Moi = {
   email: string;
   nom: string;
-  maisons: { id: number; nom: string; questionnaire_etape: number }[];
+  maisons: { id: number; nom: string; questionnaire_etape: number; peut_regler?: boolean }[];
 };
 
 export type Faute = {

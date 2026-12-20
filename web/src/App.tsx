@@ -7,6 +7,7 @@ import type { Moi } from "./types";
 import Auth from "./pages/Auth";
 import Maisons from "./pages/Maisons";
 import EspaceMaison from "./pages/EspaceMaison";
+import Invitation, { CLE_INVITATION } from "./pages/Invitation";
 
 export default function App() {
   const [moi, setMoi] = useState<Moi | null>(null);
@@ -31,11 +32,15 @@ export default function App() {
   }, [recharger, nav]);
 
   if (!pret) return <Chargement />;
+  // Une personne arrivée par un lien d'invitation y retourne dès qu'elle est connectée.
+  const invitation = sessionStorage.getItem(CLE_INVITATION);
+  const apres = invitation ? `/invitation/${invitation}` : "/";
   return (
     <AppCtx.Provider value={{ moi, recharger }}>
       <Routes>
-        <Route path="/connexion" element={moi ? <Navigate to="/" /> : <Auth mode="connexion" />} />
-        <Route path="/inscription" element={moi ? <Navigate to="/" /> : <Auth mode="inscription" />} />
+        <Route path="/connexion" element={moi ? <Navigate to={apres} /> : <Auth mode="connexion" />} />
+        <Route path="/inscription" element={moi ? <Navigate to={apres} /> : <Auth mode="inscription" />} />
+        <Route path="/invitation/:jeton" element={<Invitation />} />
         <Route path="/" element={moi ? <Maisons /> : <Navigate to="/connexion" />} />
         <Route path="/m/:mid/*" element={moi ? <EspaceMaison /> : <Navigate to="/connexion" />} />
         <Route path="*" element={<Navigate to="/" />} />

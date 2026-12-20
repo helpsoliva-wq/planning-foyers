@@ -9,6 +9,7 @@ from __future__ import annotations
 import calendar
 import copy
 import datetime as dt
+import hashlib
 import logging
 import os
 import re
@@ -24,7 +25,7 @@ from sqlalchemy.orm import Session
 
 from . import coller, config, service, travaux
 from .anonymat import FuiteDeNom
-from .base import Acces, Connexion, Historique, Maison, Mois, Personne, Poste, Travail, Utilisateur, maintenant, session
+from .base import Acces, Connexion, Historique, Invitation, Maison, Mois, Personne, Poste, Travail, Utilisateur, maintenant, session
 from .feries import feries_vaud
 from .phrases import MOIS
 from .securite import (DUREE_CODE, DUREE_SESSION, code, empreinte, empreinte_code, envoyer_code, jeton,
@@ -85,10 +86,21 @@ def utilisateur(pf_session: Optional[str] = Cookie(default=None), s: Session = D
     return u
 
 
-def maison_de(s: Session, u: Utilisateur, maison_id: int) -> Maison:
+REGLER_REFUSE = "Seule la personne qui a réglé cette maison peut changer ça."
+
+
+def peut_regler(s: Session, u: Utilisateur, maison_id: int) -> bool:
+    a = s.scalar(select(Acces).where(Acces.utilisateur_id == u.id, Acces.maison_id == maison_id))
+    return bool(a) and a.role != "invite"
+
+
+def maison_de(s: Session, u: Utilisateur, maison_id: int, regler: bool = False) -> Maison:
+    """`regler` : pour changer les réglages (maison, postes, équipe, accès). Une personne invitée fait le planning seulement."""
     a = s.scalar(select(Acces).where(Acces.utilisateur_id == u.id, Acces.maison_id == maison_id))
     if not a:
         raise HTTPException(404, "Maison introuvable.")
+    if regler and a.role == "invite":
+        raise HTTPException(403, REGLER_REFUSE)
     return s.get(Maison, maison_id)
 
 
@@ -115,7 +127,7 @@ def _ouvrir(s: Session, u: Utilisateur, reponse: Response) -> dict:
 
 @app.post("/api/compte")
 def creer_compte(reponse: Response, d: dict = Body(...), s: Session = Depends(db)):
-    if not INSCRIPTION_OUVERTE:
+    if not INSCRIPTION_OUVERTE and _invitation(s, d.get("invitation")) is None:
         raise HTTPException(403, "Les comptes sont ouverts par l'administrateur.")
     email = (d.get("email") or "").strip().lower()
     mdp = d.get("mot_de_passe") or ""
@@ -168,13 +180,14 @@ def deconnexion(reponse: Response, pf_session: Optional[str] = Cookie(default=No
 
 @app.get("/api/moi")
 def moi(u: Utilisateur = Depends(utilisateur), s: Session = Depends(db)):
-    maisons = [{"id": a.maison.id, "nom": a.maison.nom, "questionnaire_etape": a.maison.questionnaire_etape}
+    maisons = [{"id": a.maison.id, "nom": a.maison.nom, "questionnaire_etape": a.maison.questionnaire_etape,
+                "peut_regler": a.role != "invite"}
                for a in s.scalars(select(Acces).where(Acces.utilisateur_id == u.id)).all()]
     return {"email": u.email, "nom": u.nom, "maisons": maisons, "inscription_ouverte": INSCRIPTION_OUVERTE}
 
 
 # ---------------------------------------------------------------------------------------- maison
-def vue_maison(m: Maison) -> dict:
+def vue_maison(m: Maison, regler: bool = True) -> dict:
     an = int(m.premier_mois[:4]) if m.premier_mois else dt.date.today().year
     je = None
     try:
@@ -187,7 +200,7 @@ def vue_maison(m: Maison) -> dict:
     return {
         "id": m.id, "nom": m.nom, "canton": m.canton, "semaine_minutes": m.semaine_minutes,
         "valeur_jour": valeur_jour(m), "jour_employeur": m.jour_employeur, "premier_mois": m.premier_mois,
-        "espace_equipe": m.espace_equipe, "questionnaire_etape": m.questionnaire_etape,
+        "espace_equipe": m.espace_equipe, "questionnaire_etape": m.questionnaire_etape, "peut_regler": regler,
         "reglages": reglages(m), "reglages_defaut": REGLAGES_DEFAUT,
         "priorites": m.priorites or PRIORITES_DEFAUT, "feries": fer,
         "postes": [vue_poste(p) for p in m.postes if p.actif],
@@ -226,12 +239,12 @@ def creer_maison(d: dict = Body(...), u: Utilisateur = Depends(utilisateur), s: 
 
 @app.get("/api/maisons/{mid}")
 def lire_maison(mid: int, u: Utilisateur = Depends(utilisateur), s: Session = Depends(db)):
-    return vue_maison(maison_de(s, u, mid))
+    return vue_maison(maison_de(s, u, mid), peut_regler(s, u, mid))
 
 
 @app.put("/api/maisons/{mid}")
 def changer_maison(mid: int, d: dict = Body(...), u: Utilisateur = Depends(utilisateur), s: Session = Depends(db)):
-    m = maison_de(s, u, mid)
+    m = maison_de(s, u, mid, regler=True)
     for k in ("nom", "semaine_minutes", "jour_employeur", "premier_mois", "espace_equipe", "questionnaire_etape"):
         if k in d:
             setattr(m, k, d[k])
@@ -255,7 +268,7 @@ def _entier(v, defaut=0) -> int:
 
 @app.put("/api/maisons/{mid}/postes")
 def changer_postes(mid: int, d: list[dict] = Body(...), u: Utilisateur = Depends(utilisateur), s: Session = Depends(db)):
-    m = maison_de(s, u, mid)
+    m = maison_de(s, u, mid, regler=True)
     existants = {p.id: p for p in m.postes}
     gardes = set()
     symboles = set()
@@ -298,7 +311,7 @@ def changer_postes(mid: int, d: list[dict] = Body(...), u: Utilisateur = Depends
 
 @app.put("/api/maisons/{mid}/personnes")
 def changer_personnes(mid: int, d: list[dict] = Body(...), u: Utilisateur = Depends(utilisateur), s: Session = Depends(db)):
-    m = maison_de(s, u, mid)
+    m = maison_de(s, u, mid, regler=True)
     existants = {p.id: p for p in m.personnes}
     postes_ok = {p.id for p in m.postes if p.actif}
     gardes = set()
@@ -353,6 +366,89 @@ def accueil(mid: int, u: Utilisateur = Depends(utilisateur), s: Session = Depend
     an, mo = (int(m.premier_mois[:4]), int(m.premier_mois[5:7])) if m.premier_mois else (aujourd_hui.year, aujourd_hui.month)
     return {"resume": resume, "mois": mois_liste, "premier_mois": {"annee": an, "mois": mo},
             "equipe": len([p for p in m.personnes if p.actif]), "postes": len([p for p in m.postes if p.actif])}
+
+
+# ---------------------------------------------------------------------------------------- accès et invitations
+DUREE_INVITATION = dt.timedelta(days=14)
+
+
+def _empreinte_lien(jeton_clair: str) -> str:
+    return hashlib.sha256(jeton_clair.encode()).hexdigest()       # le jeton est long et tiré au hasard : pas besoin de sel
+
+
+def _invitation(s: Session, jeton_clair) -> Optional[Invitation]:
+    """L'invitation encore valable pour ce jeton, sinon rien."""
+    if not jeton_clair or not isinstance(jeton_clair, str):
+        return None
+    i = s.scalar(select(Invitation).where(Invitation.jeton == _empreinte_lien(jeton_clair)))
+    if i is None or i.utilisee_par is not None or i.expire_le < maintenant():
+        return None
+    return i
+
+
+def vue_acces(s: Session, m: Maison, u: Utilisateur) -> dict:
+    acces = s.scalars(select(Acces).where(Acces.maison_id == m.id)).all()
+    attente = [i for i in s.scalars(select(Invitation).where(Invitation.maison_id == m.id)).all()
+               if i.utilisee_par is None and i.expire_le >= maintenant()]
+    return {"personnes": [{"id": a.utilisateur.id, "nom": a.utilisateur.nom or a.utilisateur.email,
+                           "email": a.utilisateur.email, "peut_regler": a.role != "invite",
+                           "moi": a.utilisateur.id == u.id} for a in acces],
+            "invitations": [{"id": i.id, "expire_le": i.expire_le.date().isoformat()} for i in attente]}
+
+
+@app.get("/api/maisons/{mid}/acces")
+def lire_acces(mid: int, u: Utilisateur = Depends(utilisateur), s: Session = Depends(db)):
+    return vue_acces(s, maison_de(s, u, mid, regler=True), u)
+
+
+@app.post("/api/maisons/{mid}/invitations")
+def creer_invitation(mid: int, u: Utilisateur = Depends(utilisateur), s: Session = Depends(db)):
+    """Crée un lien pour la personne qui fera le planning. Le lien n'est montré qu'ici, une seule fois."""
+    m = maison_de(s, u, mid, regler=True)
+    clair = jeton()
+    s.add(Invitation(maison_id=m.id, jeton=_empreinte_lien(clair), cree_par=u.id, expire_le=maintenant() + DUREE_INVITATION))
+    s.commit()
+    return {**vue_acces(s, m, u), "chemin": f"/invitation/{clair}"}
+
+
+@app.delete("/api/maisons/{mid}/invitations/{iid}")
+def retirer_invitation(mid: int, iid: int, u: Utilisateur = Depends(utilisateur), s: Session = Depends(db)):
+    m = maison_de(s, u, mid, regler=True)
+    i = s.get(Invitation, iid)
+    if i and i.maison_id == m.id:
+        s.delete(i)
+        s.commit()
+    return vue_acces(s, m, u)
+
+
+@app.delete("/api/maisons/{mid}/acces/{uid}")
+def retirer_acces(mid: int, uid: int, u: Utilisateur = Depends(utilisateur), s: Session = Depends(db)):
+    m = maison_de(s, u, mid, regler=True)
+    a = s.scalar(select(Acces).where(Acces.maison_id == m.id, Acces.utilisateur_id == uid))
+    if a and a.role == "invite":                 # on ne retire jamais la personne qui a réglé la maison
+        s.delete(a)
+        s.commit()
+    return vue_acces(s, m, u)
+
+
+@app.get("/api/invitations/{jeton_clair}")
+def lire_invitation(jeton_clair: str, s: Session = Depends(db)):
+    i = _invitation(s, jeton_clair)
+    if i is None:
+        raise HTTPException(404, "Ce lien n'est plus valable. Demandez-en un nouveau.")
+    return {"maison": s.get(Maison, i.maison_id).nom}
+
+
+@app.post("/api/invitations/{jeton_clair}/accepter")
+def accepter_invitation(jeton_clair: str, u: Utilisateur = Depends(utilisateur), s: Session = Depends(db)):
+    i = _invitation(s, jeton_clair)
+    if i is None:
+        raise HTTPException(404, "Ce lien n'est plus valable. Demandez-en un nouveau.")
+    if not s.scalar(select(Acces).where(Acces.utilisateur_id == u.id, Acces.maison_id == i.maison_id)):
+        s.add(Acces(utilisateur_id=u.id, maison_id=i.maison_id, role="invite"))
+        i.utilisee_par = u.id                    # le lien a servi : il ne marche plus pour quelqu'un d'autre
+    s.commit()
+    return {"maison": i.maison_id}
 
 
 # ---------------------------------------------------------------------------------------- mois
@@ -578,7 +674,7 @@ def vider(mid: int, an: int, mo: int, u: Utilisateur = Depends(utilisateur), s: 
 def coller_planning(mid: int, d: dict = Body(...), u: Utilisateur = Depends(utilisateur), s: Session = Depends(db)):
     """« J'ai déjà mon planning » : lit la grille collée. Avec `essai`, rend seulement ce qui a été compris ;
     sinon crée les postes et les personnes qui manquent, puis pose les cases du mois."""
-    m = maison_de(s, u, mid)
+    m = maison_de(s, u, mid, regler=True)
     an, mo = _entier(d.get("annee")), _entier(d.get("mois"))
     if not (1 <= mo <= 12 and 2000 <= an <= 2100):
         raise service.ErreurMetier("Choisissez le mois de ce planning.")

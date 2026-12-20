@@ -39,10 +39,10 @@ export default function Maisons() {
         <Carte titre="Vos maisons" pad={false} className="mt-16">
           {maisons.map((m) => (
             <button key={m.id} className="row btn-ghost" style={{ width: "100%", padding: "14px 18px", border: 0, borderBottom: "1px solid var(--line)", background: "none", cursor: "pointer", textAlign: "left" }}
-              onClick={() => nav(m.questionnaire_etape >= 5 ? `/m/${m.id}` : `/m/${m.id}/questionnaire/${m.questionnaire_etape}`)}>
+              onClick={() => nav(m.questionnaire_etape >= 5 || m.peut_regler === false ? `/m/${m.id}` : `/m/${m.id}/questionnaire/${m.questionnaire_etape}`)}>
               <Building2 size={18} className="muted" />
               <span className="grow strong">{m.nom}</span>
-              {m.questionnaire_etape < 5 && <span className="badge badge-warn">Questionnaire à finir</span>}
+              {m.questionnaire_etape < 5 && m.peut_regler !== false && <span className="badge badge-warn">Questionnaire à finir</span>}
               <ChevronRight size={16} className="muted" />
             </button>
           ))}

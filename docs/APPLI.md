@@ -54,6 +54,13 @@ Pour travailler sur les pages (il faut Node) : `cd web && npm install && npm run
 - Sur un mois vide : « Combien de mois d'un coup ? » (1 à 4), puis « Générer N mois » (route `generer_suite`). Les mois sont faits l'un après l'autre, chacun part de la fin du précédent.
 - Un mois qui a déjà un planning n'est pas touché. Chaque mois fini est enregistré tout de suite : si on arrête ou si un mois bloque, les mois déjà faits restent.
 
+## Qui règle la maison, qui fait le planning
+
+- La personne qui crée la maison la règle (équipe, postes, règles) et fait le planning : rôle `planifie`.
+- Elle peut créer un lien d'invitation (« Règles et réglages », cadre « Qui a accès à cette maison »). Le lien sert une fois, 14 jours. La personne invitée choisit son mot de passe et arrive dans la maison déjà remplie : rôle `invite`.
+- Une personne invitée fait et modifie le planning (mois, absences, vacances, suivi). Elle ne voit pas « L'équipe », « Les postes », « Règles et réglages », et le serveur refuse ces changements (403).
+- Seule l'empreinte du lien est gardée dans la base (`invitations`).
+
 ## Réglages (variables d'environnement)
 
 | Variable | Sens | Par défaut |

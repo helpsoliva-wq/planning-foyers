@@ -497,3 +497,50 @@ def test_plusieurs_mois_d_un_coup(client, maison):
     tid = client.post(f"/api/maisons/{mid}/mois/2027/2/generer_suite", json={"nombre": 3}).json()["travail"]
     t = attendre(client, tid, 60)
     assert t["resultat"]["faits"] == [] and len(t["resultat"]["gardes"]) == 3
+
+
+def test_lien_pour_la_personne_qui_planifie(client, maison):
+    """Un lien d'invitation : la personne invitée fait le planning, mais ne change pas les réglages."""
+    from appli.api import app
+    mid = maison["id"]
+    assert client.get(f"/api/maisons/{mid}").json()["peut_regler"] is True
+    r = client.post(f"/api/maisons/{mid}/invitations").json()
+    chemin = r["chemin"]
+    jeton = chemin.rsplit("/", 1)[1]
+    assert len(r["invitations"]) == 1 and jeton not in json.dumps(r["invitations"])
+
+    autre = TestClient(app)
+    assert autre.get(f"/api/invitations/{jeton}").json() == {"maison": "Maison des Tilleuls"}      # sans compte
+    assert autre.get("/api/invitations/nimporte-quoi").status_code == 404
+    assert autre.post(f"/api/invitations/{jeton}/accepter").status_code == 401                    # il faut un compte
+    r = autre.post("/api/compte", json={"email": "coordo@exemple.ch", "nom": "Coordo", "invitation": jeton,
+                                        "mot_de_passe": "un autre mot de passe"})
+    assert r.status_code == 200, r.text
+    assert autre.get(f"/api/maisons/{mid}").status_code == 404                                    # pas encore acceptée
+    assert autre.post(f"/api/invitations/{jeton}/accepter").json() == {"maison": mid}
+    assert [(m["id"], m["peut_regler"]) for m in autre.get("/api/moi").json()["maisons"]] == [(mid, False)]
+    m = autre.get(f"/api/maisons/{mid}").json()
+    assert m["peut_regler"] is False and len(m["personnes"]) == 12
+    # le planning : oui
+    assert autre.get(f"/api/maisons/{mid}/mois/2027/2").status_code == 200
+    assert autre.get(f"/api/maisons/{mid}/suivi/2027").status_code == 200
+    # les réglages : non
+    assert autre.put(f"/api/maisons/{mid}", json={"nom": "Autre nom"}).status_code == 403
+    assert autre.put(f"/api/maisons/{mid}/postes", json=m["postes"]).status_code == 403
+    assert autre.put(f"/api/maisons/{mid}/personnes", json=m["personnes"]).status_code == 403
+    assert autre.post(f"/api/maisons/{mid}/coller", json={"texte": "x", "essai": True}).status_code == 403
+    assert autre.get(f"/api/maisons/{mid}/acces").status_code == 403
+    assert autre.post(f"/api/maisons/{mid}/invitations").status_code == 403
+    assert client.get(f"/api/maisons/{mid}").json()["nom"] == "Maison des Tilleuls"
+    # le lien a servi : il ne marche plus pour quelqu'un d'autre
+    trois = TestClient(app)
+    assert trois.get(f"/api/invitations/{jeton}").status_code == 404
+    # la personne qui a réglé la maison voit qui a accès, et peut retirer l'accès
+    v = client.get(f"/api/maisons/{mid}/acces").json()
+    assert [(p["email"], p["peut_regler"]) for p in v["personnes"]] == [("test@exemple.ch", True), ("coordo@exemple.ch", False)]
+    assert v["invitations"] == []
+    inv = next(p for p in v["personnes"] if not p["peut_regler"])
+    moi_id = next(p for p in v["personnes"] if p["moi"])["id"]
+    assert len(client.delete(f"/api/maisons/{mid}/acces/{moi_id}").json()["personnes"]) == 2      # jamais soi-même
+    assert len(client.delete(f"/api/maisons/{mid}/acces/{inv['id']}").json()["personnes"]) == 1
+    assert autre.get(f"/api/maisons/{mid}").status_code == 404

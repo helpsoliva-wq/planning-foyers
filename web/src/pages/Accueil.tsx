@@ -61,10 +61,10 @@ export default function Accueil() {
       <Carte titre="Ce qui change" className="mt-16">
         <div className="grid-4">
           {[
-            { k: "absent", i: UserMinus, t: "Absent", d: "Quelqu'un appelle malade : 3 solutions classées." },
-            { k: "besoin", i: CalendarPlus, t: "Changement de besoin", d: "Dates des parents, sortie, résident en famille." },
-            { k: "presence", i: UserRoundCheck, t: "Présence requise", d: "Rendez-vous, colloque : la bonne personne ce jour-là." },
-            { k: "echange", i: ArrowLeftRight, t: "Échange", d: "Deux personnes échangent un jour." },
+            { k: "absent", i: UserMinus, t: "Quelqu'un est absent", d: "L'appli propose 3 façons de le remplacer." },
+            { k: "besoin", i: CalendarPlus, t: "Plus ou moins de monde un jour", d: "Dates des parents, sortie, résident en famille." },
+            { k: "presence", i: UserRoundCheck, t: "Quelqu'un doit être là", d: "Un rendez-vous, un colloque : la bonne personne ce jour-là." },
+            { k: "echange", i: ArrowLeftRight, t: "Échanger deux personnes", d: "Deux personnes échangent un jour." },
           ].map(({ k, i: I, t, d }) => (
             <button key={k} className="card porte" style={{ padding: 16 }} onClick={() => nav(lienMois(k))} disabled={!r}>
               <div className="row"><I size={18} className="ok" /><h3>{t}</h3></div>

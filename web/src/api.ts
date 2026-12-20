@@ -38,6 +38,7 @@ export const api = {
   get: <T>(c: string) => requete<T>("GET", c),
   post: <T>(c: string, corps: unknown = {}) => requete<T>("POST", c, corps),
   put: <T>(c: string, corps: unknown) => requete<T>("PUT", c, corps),
+  del: <T>(c: string) => requete<T>("DELETE", c),
 };
 
 export type Travail<R = unknown> = {

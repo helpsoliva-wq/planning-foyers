@@ -239,7 +239,7 @@ export default function Planning() {
               <div className="row mt-16" style={{ justifyContent: "center" }}>
                 <Bouton onClick={() => setOnglet("saisies")}>Vacances et compteurs</Bouton>
                 <Bouton variante="primary" icone={<Sparkles size={15} />} onClick={() => generer(nbMois)}>{nbMois > 1 ? `Générer ${nbMois} mois` : "Générer le planning"}</Bouton>
-                <Bouton variante="ghost" onClick={() => setCollage(true)}>J'ai déjà mon planning : le coller</Bouton>
+                {maison.peut_regler !== false && <Bouton variante="ghost" onClick={() => setCollage(true)}>J'ai déjà mon planning : le coller</Bouton>}
                 <Bouton variante="ghost" onClick={async () => setE(await api.post<EtatMois>(`${base}/vider`))}>ou le saisir à la main</Bouton>
               </div>
             </div>

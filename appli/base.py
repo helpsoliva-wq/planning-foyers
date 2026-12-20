@@ -73,9 +73,21 @@ class Acces(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     utilisateur_id: Mapped[int] = mapped_column(ForeignKey("utilisateurs.id", ondelete="CASCADE"))
     maison_id: Mapped[int] = mapped_column(ForeignKey("maisons.id", ondelete="CASCADE"))
-    role: Mapped[str] = mapped_column(String(20), default="planifie")          # planifie | remplace
+    role: Mapped[str] = mapped_column(String(20), default="planifie")          # planifie (a réglé la maison, tous les droits) | invite (le planning seulement)
     utilisateur: Mapped[Utilisateur] = relationship(back_populates="acces")
     maison: Mapped[Maison] = relationship()
+
+
+class Invitation(Base):
+    """Un lien à envoyer à la personne qui fait le planning d'une maison déjà réglée. Il sert une seule fois."""
+    __tablename__ = "invitations"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    maison_id: Mapped[int] = mapped_column(ForeignKey("maisons.id", ondelete="CASCADE"), index=True)
+    jeton: Mapped[str] = mapped_column(String(128), unique=True, index=True)      # l'empreinte du jeton, jamais le jeton
+    cree_par: Mapped[int] = mapped_column(ForeignKey("utilisateurs.id", ondelete="CASCADE"))
+    cree_le: Mapped[dt.datetime] = mapped_column(DateTime, default=maintenant)
+    expire_le: Mapped[dt.datetime] = mapped_column(DateTime)
+    utilisee_par: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
 
 
 class Poste(Base):

@@ -25,11 +25,12 @@ export default function Auth({ mode }: { mode: "connexion" | "inscription" }) {
         await api.post("/connexion/code", { code });
       } else {
         const r = await api.post<{ code_requis: boolean }>(mode === "connexion" ? "/connexion" : "/compte",
-          { email, nom, mot_de_passe: mdp });
+          { email, nom, mot_de_passe: mdp, invitation: sessionStorage.getItem("pf_invitation") });
         if (r.code_requis) { setEtape("code"); setCharge(false); return; }
       }
       await recharger();
-      nav("/");
+      const invitation = sessionStorage.getItem("pf_invitation");
+      nav(invitation ? `/invitation/${invitation}` : "/");
     } catch (x) {
       setErreur((x as Error).message);
     }
