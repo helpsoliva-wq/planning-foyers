@@ -1,8 +1,9 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Building2, CalendarCheck2, ChevronRight, LogOut, Plus } from "lucide-react";
+import { Building2, ChevronRight, LogOut, Plus } from "lucide-react";
 import { api } from "../api";
 import { Bouton, Carte, Champ, useToast } from "../components/ui";
+import { Logo } from "../components/Logo";
 import { useApp } from "../contexte";
 import type { Maison } from "../types";
 
@@ -30,8 +31,8 @@ export default function Maisons() {
   return (
     <div style={{ maxWidth: 720, margin: "0 auto", padding: "56px 24px" }}>
       <div className="row" style={{ marginBottom: 28 }}>
-        <div className="logo-mark" style={{ background: "var(--brand)", color: "#fff" }}><CalendarCheck2 size={18} /></div>
-        <h1 className="grow">Planning des foyers</h1>
+        <Logo taille={34} />
+        <h1 className="grow">BDM</h1>
         <span className="muted small">{moi?.email}</span>
         <Bouton variante="ghost" taille="sm" icone={<LogOut size={15} />} onClick={async () => { await api.post("/deconnexion"); await recharger(); nav("/connexion"); }}>Se déconnecter</Bouton>
       </div>

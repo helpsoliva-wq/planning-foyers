@@ -1,8 +1,9 @@
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { CalendarCheck2, ShieldCheck, Sparkles, Timer } from "lucide-react";
+import { ShieldCheck, Sparkles, Timer } from "lucide-react";
 import { api } from "../api";
 import { Alerte, Bouton, Champ } from "../components/ui";
+import { Logo } from "../components/Logo";
 import { useApp } from "../contexte";
 
 export default function Auth({ mode }: { mode: "connexion" | "inscription" }) {
@@ -40,7 +41,7 @@ export default function Auth({ mode }: { mode: "connexion" | "inscription" }) {
   return (
     <div className="auth">
       <div className="auth-gauche">
-        <div className="logo" style={{ padding: 0 }}><div className="logo-mark"><CalendarCheck2 size={18} /></div>Planning des foyers</div>
+        <div className="logo" style={{ padding: 0 }}><Logo taille={36} />BDM</div>
         <div>
           <h1>Le planning du mois en 10 minutes. Les modifications en quelques clics.</h1>
           <div className="points">

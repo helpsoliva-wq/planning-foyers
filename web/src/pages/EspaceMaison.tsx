@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { NavLink, Navigate, Route, Routes, useNavigate, useParams } from "react-router-dom";
-import { Building2, CalendarCheck2, CalendarDays, Clock3, Home, LineChart, LogOut, Settings2, Users } from "lucide-react";
+import { Building2, CalendarDays, Clock3, Home, LineChart, LogOut, Settings2, Users } from "lucide-react";
 import { api } from "../api";
 import { Chargement } from "../components/ui";
+import { Logo } from "../components/Logo";
 import { MaisonCtx, useApp } from "../contexte";
 import type { Maison } from "../types";
 import Accueil from "./Accueil";
@@ -43,7 +44,7 @@ export default function EspaceMaison() {
     <MaisonCtx.Provider value={{ maison, setMaison, recharger }}>
       <div className="app">
         <aside className="sidebar">
-          <div className="logo"><div className="logo-mark"><CalendarCheck2 size={17} /></div>Planning</div>
+          <div className="logo"><Logo taille={34} />BDM</div>
           <div className="maison-nom">{maison.nom}</div>
           <nav className="nav col gap-4">
             <NavLink to={base} end className={({ isActive }) => (isActive ? "actif" : "")}><Home size={17} />Accueil</NavLink>

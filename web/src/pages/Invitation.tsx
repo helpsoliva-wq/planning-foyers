@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { CalendarCheck2 } from "lucide-react";
 import { api } from "../api";
 import { Alerte, Bouton, Chargement } from "../components/ui";
+import { Logo } from "../components/Logo";
 import { useApp } from "../contexte";
 
 export const CLE_INVITATION = "pf_invitation";
@@ -40,8 +40,8 @@ export default function Invitation() {
   return (
     <div style={{ maxWidth: 520, margin: "0 auto", padding: "72px 24px" }}>
       <div className="row" style={{ marginBottom: 24 }}>
-        <div className="logo-mark" style={{ background: "var(--brand)", color: "#fff" }}><CalendarCheck2 size={18} /></div>
-        <h1>Planning des foyers</h1>
+        <Logo taille={34} />
+        <h1>BDM</h1>
       </div>
       <div className="card card-body col gap-16">
         {erreur ? (
