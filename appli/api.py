@@ -1023,5 +1023,6 @@ def page(chemin: str) -> Any:
         return FileResponse(fichier)
     index = config.WEB_DIST / "index.html"
     if index.exists():
-        return FileResponse(index)
+        # La page d'entrée n'est jamais gardée par le navigateur : après une mise à jour, on voit tout de suite la nouvelle.
+        return FileResponse(index, headers={"Cache-Control": "no-cache, must-revalidate"})
     return JSONResponse({"detail": "Pages web non construites : cd web && npm install && npm run build"}, 503)

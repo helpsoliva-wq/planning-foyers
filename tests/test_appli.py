@@ -544,3 +544,10 @@ def test_lien_pour_la_personne_qui_planifie(client, maison):
     assert len(client.delete(f"/api/maisons/{mid}/acces/{moi_id}").json()["personnes"]) == 2      # jamais soi-même
     assert len(client.delete(f"/api/maisons/{mid}/acces/{inv['id']}").json()["personnes"]) == 1
     assert autre.get(f"/api/maisons/{mid}").status_code == 404
+
+
+def test_la_page_d_entree_n_est_pas_gardee_par_le_navigateur(client):
+    r = client.get("/")
+    if r.status_code == 200:                    # les pages sont construites
+        assert "no-cache" in r.headers.get("cache-control", "")
+        assert "no-cache" in client.get("/m/1/mois/2027/2").headers.get("cache-control", "")
