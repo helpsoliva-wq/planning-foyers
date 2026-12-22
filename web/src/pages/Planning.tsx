@@ -233,12 +233,12 @@ export default function Planning() {
               <p className="mt-8" style={{ maxWidth: 520, margin: "8px auto 0" }}>1. Entrez les vacances et les compteurs de tipee (onglet « Vacances et compteurs »). 2. Générez : le moteur construit le mois en respectant la CCT et vos règles.</p>
               <div className="row mt-16" style={{ justifyContent: "center" }}>
                 <span className="small strong">Combien de mois d'un coup ?</span>
-                <Segment valeur={nbMois} onChange={setNbMois} options={[1, 2, 3, 4].map((n) => ({ v: n, l: `${n} mois` }))} />
+                <Segment valeur={nbMois} onChange={setNbMois} options={[1, 2, 3, 4, 6, 12].map((n) => ({ v: n, l: n === 12 ? "Toute l'année (12 mois)" : `${n} mois` }))} />
               </div>
-              {nbMois > 1 && <p className="muted small mt-8">De {MOIS[mois - 1]} à {MOIS[moisSuivant(annee, mois, nbMois - 1)[1] - 1]}. Un mois déjà fait n'est pas touché. Vous pourrez tout modifier ensuite.</p>}
+              {nbMois > 1 && <p className="muted small mt-8">De {MOIS[mois - 1]} {annee} à {MOIS[moisSuivant(annee, mois, nbMois - 1)[1] - 1]} {moisSuivant(annee, mois, nbMois - 1)[0]}. Un mois déjà fait n'est pas touché. Chaque mois reste un brouillon jusqu'à ce que vous le validiez, et vous pourrez tout modifier.{nbMois >= 6 ? " Comptez environ une minute par mois." : ""}</p>}
               <div className="row mt-16" style={{ justifyContent: "center" }}>
                 <Bouton onClick={() => setOnglet("saisies")}>Vacances et compteurs</Bouton>
-                <Bouton variante="primary" icone={<Sparkles size={15} />} onClick={() => generer(nbMois)}>{nbMois > 1 ? `Générer ${nbMois} mois` : "Générer le planning"}</Bouton>
+                <Bouton variante="primary" icone={<Sparkles size={15} />} onClick={() => generer(nbMois)}>{nbMois === 12 ? "Générer toute l'année" : nbMois > 1 ? `Générer ${nbMois} mois` : "Générer le planning"}</Bouton>
                 {maison.peut_regler !== false && <Bouton variante="ghost" onClick={() => setCollage(true)}>J'ai déjà mon planning : le coller</Bouton>}
                 <Bouton variante="ghost" onClick={async () => setE(await api.post<EtatMois>(`${base}/vider`))}>ou le saisir à la main</Bouton>
               </div>

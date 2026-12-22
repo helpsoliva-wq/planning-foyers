@@ -554,7 +554,7 @@ def generer_suite(mid: int, an: int, mo: int, d: dict = Body(default={}), u: Uti
     t = service.traducteur(s, m, x)
     if not t.postes or not t.personnes:
         raise service.ErreurMetier("Il faut au moins un poste et une personne pour générer le planning.")
-    nombre = min(6, max(1, _entier(d.get("nombre"), 3)))
+    nombre = min(12, max(1, _entier(d.get("nombre"), 3)))        # jusqu'à une année entière
     liste = [((an * 12 + mo - 1 + k) // 12, (an * 12 + mo - 1 + k) % 12 + 1) for k in range(nombre)]
     email = u.email
 

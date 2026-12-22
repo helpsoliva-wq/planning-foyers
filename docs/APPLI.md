@@ -51,7 +51,7 @@ Pour travailler sur les pages (il faut Node) : `cd web && npm install && npm run
 
 ## Plusieurs mois d'un coup
 
-- Sur un mois vide : « Combien de mois d'un coup ? » (1 à 4), puis « Générer N mois » (route `generer_suite`). Les mois sont faits l'un après l'autre, chacun part de la fin du précédent.
+- Sur un mois vide : « Combien de mois d'un coup ? » (1, 2, 3, 4, 6 ou toute l'année), puis « Générer N mois » (route `generer_suite`). Les mois sont faits l'un après l'autre, chacun part de la fin du précédent.
 - Un mois qui a déjà un planning n'est pas touché. Chaque mois fini est enregistré tout de suite : si on arrête ou si un mois bloque, les mois déjà faits restent.
 
 ## Qui règle la maison, qui fait le planning
