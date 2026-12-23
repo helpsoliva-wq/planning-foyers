@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from . import calcul, config
 from .base import Historique, Maison, Mois, Personne, maintenant
 from .phrases import JOURS, JOURS_COURTS, MOIS, Phrases
-from .traduction import H, Traducteur, a_faire, a_faire_calcule, hm, reglages, saisie
+from .traduction import H, Traducteur, a_faire, a_faire_calcule, hm, objectif, reglages, saisie
 
 
 class ErreurMetier(Exception):
@@ -297,9 +297,12 @@ def horaire(minutes: int) -> str:
 
 
 # ---------------------------------------------------------------------------------------- générer
-def duree_calcul(t: Traducteur) -> int:
+def duree_calcul(t: Traducteur, mois: Mois | None = None) -> int:
     n = len(t.personnes)
-    return int(min(config.TEMPS_MAX, max(min(25, config.TEMPS_MAX), 15 + 3.5 * n)))
+    d = int(min(config.TEMPS_MAX, max(min(25, config.TEMPS_MAX), 15 + 3.5 * n)))
+    if mois is not None and not mois.plan and t.r.get("mode_cout") == "econome":
+        d *= 2                                   # un mois vide en mode économe se calcule en deux passages
+    return d
 
 
 def generer(s: Session, maison: Maison, m: Mois, qui: str, garder_verrous: bool = True) -> dict:
@@ -309,6 +312,16 @@ def generer(s: Session, maison: Maison, m: Mois, qui: str, garder_verrous: bool 
     verrous = m.verrous if garder_verrous else []
     pb = t.probleme(m.plan, verrous)
     depart = t.plan_vers_moteur(m.plan) if m.plan else None
+    if depart is None and t.r.get("mode_cout") == "econome":
+        # Partir de rien avec les limites larges du mode économe est trop lent (mesuré : délai dépassé).
+        # Premier passage avec les limites habituelles ; son planning sert de point de départ au second.
+        t0 = traducteur(s, maison, m)
+        t0.r = {**t0.r, "mode_cout": "equilibre"}
+        t0.objectifs = {p.id: objectif(maison, m, p, t0.plans_annee, t0.saisies_annee, mode="equilibre")
+                        for p in t0.personnes}
+        r0 = appeler(maison, "creer", {"probleme": t0.probleme(m.plan, verrous), "temps": duree_calcul(t)})
+        if r0.get("statut") == "OK":
+            depart = t.plan_vers_moteur(t0.plan_vers_db(r0))
     res = appeler(maison, "creer", {"probleme": pb, "temps": duree_calcul(t), **({"depart": depart} if depart else {})})
     if res.get("statut") != "OK":
         return {"statut": res.get("statut"), "blocages": [blocage(b) for b in res.get("blocages", [])],

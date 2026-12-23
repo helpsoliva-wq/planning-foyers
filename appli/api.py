@@ -600,7 +600,7 @@ def generer(mid: int, an: int, mo: int, d: dict = Body(default={}), u: Utilisate
     t = service.traducteur(s, m, x)
     if not t.postes or not t.personnes:
         raise service.ErreurMetier("Il faut au moins un poste et une personne pour générer le planning.")
-    duree = service.duree_calcul(t)
+    duree = service.duree_calcul(t, x)
     garder = bool(d.get("garder_verrous", True))
     email = u.email
 
@@ -660,7 +660,7 @@ def generer_suite(mid: int, an: int, mo: int, d: dict = Body(default={}), u: Uti
             faits.append(nom)
         return {"statut": "OK", "faits": faits, "gardes": gardes}
 
-    return {"travail": travaux.lancer(m.id, x.id, "generer_suite", service.duree_calcul(t) * nombre, faire, avec_numero=True)}
+    return {"travail": travaux.lancer(m.id, x.id, "generer_suite", service.duree_calcul(t) * nombre * (2 if t.r.get("mode_cout") == "econome" else 1), faire, avec_numero=True)}
 
 
 @app.post("/api/travaux/{tid}/arreter")

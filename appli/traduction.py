@@ -191,9 +191,12 @@ def ecarts_avant(maison: Maison, m: Mois, p: Personne, plans: dict, saisies_anne
 
 
 def objectif(maison: Maison, m: Mois, p: Personne, plans: dict | None = None,
-             saisies_annee: dict | None = None) -> Objectif:
-    """`saisies_annee` : {mois: saisies} des autres mois de l'année (pour voir les vacances posées d'avance)."""
+             saisies_annee: dict | None = None, mode: str | None = None) -> Objectif:
+    """`saisies_annee` : {mois: saisies} des autres mois de l'année (pour voir les vacances posées d'avance).
+    `mode` : pour calculer comme si la maison était dans un autre « mode_cout » (premier passage d'un mois vide)."""
     r = reglages(maison)
+    if mode:
+        r = {**r, "mode_cout": mode}
     vj = valeur_jour(maison)
     s = saisie(m, p)
     ouvres = set(jours_ouvres(maison, m.annee, m.mois))
@@ -221,7 +224,8 @@ def objectif(maison: Maison, m: Mois, p: Personne, plans: dict | None = None,
                 reste = min(reste, 3)            # l'avance d'un mois chargé se rend vite, sur les 3 mois suivants
             correction = int(solde / reste)
             if correction:
-                detail.append(f"Solde tipee {hm(solde, signe=True)} réparti sur {reste} mois : "
+                nom = "Solde tipee" if s.get("solde", p.solde) else "Avance des mois déjà faits"
+                detail.append(f"{nom} {hm(solde, signe=True)} réparti sur {reste} mois : "
                               f"{hm(-correction, signe=True)} ce mois")
         cible = max(0, du - correction)
         plus = r["tolerance_haute"]
