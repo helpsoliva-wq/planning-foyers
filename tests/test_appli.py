@@ -137,6 +137,8 @@ def test_absent_trois_solutions(client, maison):
     assert 1 <= len(sols) <= 3
     assert all(s["fautes"] == 0 for s in sols)
     assert r["resultat"]["cases_retirees"]
+    assert all(s["phrases"] and ("le reprend" in s["phrases"][0] or "intérim" in s["phrases"][0] or "pas remplacé" in s["phrases"][0])
+               for s in sols), [s["phrases"] for s in sols]
     e2 = client.post(f"/api/maisons/{mid}/mois/2027/2/appliquer", json={"travail": tid, "rang": 1}).json()
     assert e2["fautes"] == []
     assert not [x for x in e2["cases"] if x["personne"] == c["personne"] and x["jour"] == 15]
@@ -610,12 +612,21 @@ def test_rendez_vous(client, maison):
     assert t["etat"] == "fini", t
     assert t["resultat"]["solutions"], "aucune solution pour le rendez-vous"
     assert "Rendez-vous" in t["resultat"]["titre"] and "11 h" in t["resultat"]["titre"]
+    s1 = t["resultat"]["solutions"][0]
+    assert len(s1["phrases"]) == 1 and "tient le AB" in s1["phrases"][0], s1["phrases"]
+    cles = [(tuple(x["phrases"]), x["interim_plus"]) for x in t["resultat"]["solutions"]]
+    assert len(cles) == len(set(cles)), "deux solutions disent la même chose"
     e = client.post(f"{base}/appliquer", json={"travail": t["id"], "rang": 1}).json()
     sur = [c["personne"] for c in e["cases"] if c["jour"] == jour and c.get("poste") == ab]
     assert sur and sur[0] in choix
     rdv = [r for r in e["rendez_vous"] if r["jour"] == jour]
     assert rdv and rdv[0]["ok"] and rdv[0]["heure"] == "11:00" and len(rdv[0]["personnes"]) == 2
     assert not e["fautes"], e["fautes"]
+    # La personne est déjà sur le poste : une seule réponse, « rien ne change », sans solutions parasites.
+    t = attendre(client, client.post(f"{base}/proposer", json={"genre": "rdv", "donnees": {
+        "jours": [jour], "poste": ab, "personnes": [sur[0]] + [i for i in peuvent if i != sur[0]][:3]}}).json()["travail"])
+    sols = t["resultat"]["solutions"]
+    assert len(sols) == 1 and not sols[0]["changements"] and "Rien ne change" in sols[0]["phrases"][0], sols
     e = client.delete(f"{base}/rdv", params={"jour": jour, "poste": ab}).json()
     assert not [r for r in e["rendez_vous"] if r["jour"] == jour]
     # Avant que le mois soit fait : le rendez-vous est gardé pour la génération.

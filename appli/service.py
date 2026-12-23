@@ -436,7 +436,9 @@ def proposer(s: Session, maison: Maison, m: Mois, genre: str, donnees: dict) -> 
                                             "remplacants_dabord": True}, delai=60)
     res_avant, _ = controle(t0, m.plan)
     compteurs_avant = res_avant["compteurs"]
+    interim_avant = sum(x["nombre"] for x in t0.manques_calcules(m.plan))
     sorties = []
+    vus = set()
     for i, sol in enumerate(solutions):
         plan_db = t.fusionner_details(t.plan_vers_db(sol), copie.plan)
         res, _ = controle(t, plan_db)
@@ -449,14 +451,72 @@ def proposer(s: Session, maison: Maison, m: Mois, genre: str, donnees: dict) -> 
                                 "apres": ph.poste(ch["apres"]) if ch["apres"] is not None else None})
         # cases retirées d'office (absent) : elles sont dans le plan d'avant, pas dans le nouveau
         effets = effets_heures(t, compteurs_avant, res["compteurs"], {c["personne"] for c in changements})
-        sorties.append({"rang": i + 1, "changements": changements, "interim": sol.get("interim", 0),
+        phrases = resume_solution(t, ph, genre, donnees, m.plan, plan_db)
+        interim_plus = sum(x["nombre"] for x in plan_db["manques"]) - interim_avant
+        # Deux solutions qui donnent le même résultat : on garde seulement celle qui change le moins de cases.
+        cle = (tuple(phrases), interim_plus, len(res["fautes"]))
+        if cle in vus:
+            continue
+        vus.add(cle)
+        sorties.append({"rang": len(sorties) + 1, "source": i, "phrases": phrases, "interim_plus": interim_plus,
+                        "changements": changements, "interim": sol.get("interim", 0),
                         "manques": [{**x, "symbole": ph.poste(t.num_poste[x["poste"]]), "date": ph.date(x["jour"], court=True)}
                                     for x in plan_db["manques"] if x["jour"] in touchees or not touchees],
                         "fautes": len(res["fautes"]), "effets": effets, "plan": plan_db,
                         "optimal": sol.get("optimal", False), "duree": sol.get("duree")})
+    # Si rien n'a besoin de bouger, c'est la seule réponse utile.
+    if sorties and not sorties[0]["changements"] and sorties[0]["fautes"] == 0 and sorties[0]["interim_plus"] <= 0:
+        sorties = sorties[:1]
     return {"titre": titre, "genre": genre, "donnees": donnees, "solutions": sorties,
             "saisies": copie.saisies, "exceptions": copie.exceptions, "verrous": copie.verrous,
             "cases_retirees": donnees.get("_retirees", [])}
+
+
+def resume_solution(t: Traducteur, ph: Phrases, genre: str, d: dict, plan_avant: dict, plan_apres: dict) -> list[str]:
+    """Une solution dite en phrases simples : qui fait quoi, pour la demande elle-même (pas les cases à côté)."""
+    def sur(plan, jour, poste_id):
+        return [c["personne"] for c in plan["cases"] if c["jour"] == jour and c.get("poste") == poste_id]
+
+    def nom(pid):
+        return next((x.nom_complet for x in t.personnes if x.id == pid), "?")
+
+    phrases = []
+    if genre == "rdv":
+        jour, poste_id = sorted(int(x) for x in d["jours"])[0], int(d["poste"])
+        sym = next(x.symbole for x in t.postes if x.id == poste_id)
+        choisis = [int(i) for i in d.get("personnes", [])]
+        tient = [i for i in sur(plan_apres, jour, poste_id) if i in choisis]
+        deja = [i for i in sur(plan_avant, jour, poste_id) if i in choisis]
+        if tient and tient == deja:
+            phrases.append(f"{nom(tient[0])} est déjà sur le {sym} le {ph.date(jour)}. Rien ne change.")
+        elif tient:
+            phrases.append(f"{nom(tient[0])} tient le {sym} le {ph.date(jour)}.")
+        else:
+            phrases.append(f"Aucune des personnes choisies ne peut tenir le {sym} le {ph.date(jour)}.")
+        if d.get("tous") and len(choisis) > 1:
+            la = {c["personne"] for c in plan_apres["cases"] if c["jour"] == jour}
+            autres = [nom(i) for i in choisis if i in la and i not in tient]
+            if autres:
+                phrases.append(f"{' et '.join(autres)} {'travaille' if len(autres) == 1 else 'travaillent'} aussi ce jour-là.")
+            manquent = [nom(i) for i in choisis if i not in la]
+            if manquent:
+                phrases.append(f"{' et '.join(manquent)} ne peut pas être là ce jour-là.")
+    elif genre == "absent":
+        for r in d.get("_retirees", []):
+            if r.get("poste") is None:
+                continue
+            quoi = f"Le {r['symbole']} du {ph.date(r['jour'])}"
+            if r.get("remplace") is False:
+                phrases.append(f"{quoi} n'est pas remplacé, il reste vide (c'est votre réglage pour ce poste).")
+                continue
+            avant = set(sur(plan_avant, r["jour"], r["poste"]))
+            nouveaux = [i for i in sur(plan_apres, r["jour"], r["poste"]) if i not in avant]
+            if nouveaux:
+                x = next(q for q in t.personnes if q.id == nouveaux[0])
+                phrases.append(f"{quoi} : {x.nom_complet} le reprend ({'remplaçant' if x.statut != 'fixe' else 'fixe'}).")
+            else:
+                phrases.append(f"{quoi} : personne de l'équipe ne peut, il est à demander à l'intérim.")
+    return phrases
 
 
 def effets_heures(t: Traducteur, avant: dict, apres: dict, ids: set[int]) -> list[dict]:

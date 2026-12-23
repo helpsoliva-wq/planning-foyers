@@ -194,6 +194,8 @@ export type Effet = {
 };
 
 export type Solution = {
+  phrases?: string[];
+  interim_plus?: number;
   rang: number;
   changements: { personne: number; nom: string; jour: number; date: string; avant: string | null; apres: string | null }[];
   interim: number;

@@ -267,58 +267,62 @@ export default function Modification({ genre, e, base, onFermer, onEtat }: { gen
 
 function Solutions({ p, onValider }: { p: Proposition; onValider: (rang: number) => void }) {
   const aRemplacer = p.cases_retirees.filter((c) => c.remplace !== false);
-  const pasRemplacees = p.cases_retirees.filter((c) => c.remplace === false);
-  if (!p.solutions.length) return <Alerte type="warn">L'appli n'a pas trouvé de solution qui respecte toutes les règles. Essayez avec moins de jours, ou changez la case à la main dans la grille.</Alerte>;
+  if (!p.solutions.length) return <Alerte type="warn">BDM n'a pas trouvé de solution qui respecte toutes les règles. Essayez avec moins de jours ou d'autres personnes, ou changez la case à la main dans la grille.</Alerte>;
+  const seule = p.solutions.length === 1;
   return (
     <div className="col gap-12">
       <div className="row-wrap"><h3 className="grow">{p.titre}</h3></div>
-      {aRemplacer.length > 0 && (
-        <div className="small muted">{aRemplacer.length} case(s) à remplacer : {aRemplacer.map((c) => `${c.date} ${c.symbole}`).join(" · ")}</div>
-      )}
-      {pasRemplacees.length > 0 && (
-        <div className="small muted">{pasRemplacees.length} case(s) qu'on ne remplace pas, elles restent vides : {pasRemplacees.map((c) => `${c.date} ${c.symbole}`).join(" · ")}</div>
-      )}
+      {!seule && <div className="muted">BDM a trouvé {p.solutions.length} façons de faire. Lisez la phrase de chacune et choisissez.</div>}
       {p.genre === "absent" && aRemplacer.length > 0 && (
-        <div className="small muted">L'appli prend d'abord un remplaçant. Elle ne déplace un fixe que si aucun remplaçant ne peut.</div>
+        <div className="small muted">BDM prend d'abord un remplaçant. Il ne déplace un fixe que si aucun remplaçant ne peut.</div>
       )}
-      {p.solutions.map((s) => (
-        <div key={s.rang} className={classes("solution", s.rang === 1 && "conseillee")}>
-          <div className="row">
-            <h3>Solution {s.rang}{s.rang === 1 ? " (conseillée)" : ""}</h3>
-            {s.fautes === 0 ? <Badge type="ok"><CheckCircle2 size={12} /> 0 faute CCT</Badge> : <Badge type="danger">{s.fautes} faute(s)</Badge>}
-            {s.interim > 0 ? <Badge type="warn">{s.interim} case(s) d'intérim dans le mois</Badge> : <Badge type="ok">Pas d'intérim</Badge>}
-            <span className="muted small">{s.changements.length} case(s) changée(s)</span>
-            <div className="grow" />
-            <Bouton variante={s.rang === 1 ? "primary" : undefined} onClick={() => onValider(s.rang)}>Valider la solution {s.rang}</Bouton>
-          </div>
-          <div>
-            {s.changements.map((c, i) => (
-              <div key={i} className="chg">
-                <span className="num strong">{c.date}</span>
-                <span><strong>{c.nom}</strong> <span className="muted">{c.avant ?? "libre"}</span> <ArrowRight size={12} className="fleche" /> <strong>{c.apres ?? "libre"}</strong></span>
-                <span />
-              </div>
-            ))}
-            {s.manques.filter((m) => p.cases_retirees.some((r) => r.jour === m.jour)).map((m, i) => (
-              <div key={`m${i}`} className="chg"><span className="num strong">{m.date}</span><span className="danger">{m.symbole} en intérim{m.nombre > 1 ? ` (×${m.nombre})` : ""}</span><span /></div>
-            ))}
-          </div>
-          {s.effets.length > 0 && (
-            <table className="table small" style={{ background: "var(--surface-2)", borderRadius: 8 }}>
-              <tbody>
-                {s.effets.map((x) => (
-                  <tr key={x.personne}>
-                    <td className="strong">{x.nom}</td>
-                    <td className="muted">{x.statut === "fixe" ? `fixe ${x.taux} %` : "remplaçant"}</td>
-                    <td className="num">{hm(x.avant)} → <strong>{hm(x.apres)}</strong></td>
-                    <td className="num muted">{x.statut === "fixe" ? `dû ${hm(x.du)}` : `voulu ${hm(x.volume ?? 0)} · semaine max ${hm(x.semaine_max ?? 0)} · reste ${hm(x.quota_apres ?? 0)} sur l'année`}</td>
-                  </tr>
+      {p.solutions.map((s) => {
+        const rien = s.changements.length === 0;
+        return (
+          <div key={s.rang} className={classes("solution", s.rang === 1 && "conseillee")}>
+            <div className="row">
+              <h3>{seule ? "Ce que BDM propose" : `Solution ${s.rang}${s.rang === 1 ? " (conseillée)" : ""}`}</h3>
+              <div className="grow" />
+              <Bouton variante={s.rang === 1 ? "primary" : undefined} onClick={() => onValider(s.rang)}>{seule ? (rien ? "D'accord, enregistrer" : "Valider") : `Choisir la solution ${s.rang}`}</Bouton>
+            </div>
+            <div className="col gap-4" style={{ fontSize: 15 }}>
+              {(s.phrases ?? []).map((x) => <div key={x} className="strong">{x}</div>)}
+            </div>
+            <div className="row-wrap">
+              {s.fautes === 0 ? <Badge type="ok"><CheckCircle2 size={12} /> 0 faute CCT</Badge> : <Badge type="danger">{s.fautes} faute(s)</Badge>}
+              {(s.interim_plus ?? 0) > 0 && <Badge type="warn">{s.interim_plus} journée{(s.interim_plus ?? 0) > 1 ? "s" : ""} d'intérim en plus</Badge>}
+              {(s.interim_plus ?? 0) < 0 && <Badge type="ok">{-(s.interim_plus ?? 0)} journée{(s.interim_plus ?? 0) < -1 ? "s" : ""} d'intérim en moins</Badge>}
+              {(s.interim_plus ?? 0) === 0 && <Badge type="ok">Pas d'intérim en plus</Badge>}
+              <span className="muted small">{rien ? "Aucune case ne bouge dans le planning." : `${s.changements.length} case${s.changements.length > 1 ? "s" : ""} du planning ${s.changements.length > 1 ? "changent" : "change"} :`}</span>
+            </div>
+            {!rien && (
+              <div>
+                {s.changements.map((c, i) => (
+                  <div key={i} className="chg">
+                    <span className="num strong">{c.date}</span>
+                    <span><strong>{c.nom}</strong> : <span className="muted">{c.avant ? `était sur ${c.avant}` : "était libre"}</span> <ArrowRight size={12} className="fleche" /> <strong>{c.apres ? `passe sur ${c.apres}` : "devient libre"}</strong></span>
+                    <span />
+                  </div>
                 ))}
-              </tbody>
-            </table>
-          )}
-        </div>
-      ))}
+              </div>
+            )}
+            {!rien && s.effets.length > 0 && (
+              <table className="table small" style={{ background: "var(--surface-2)", borderRadius: 8 }}>
+                <tbody>
+                  {s.effets.map((x) => (
+                    <tr key={x.personne}>
+                      <td className="strong">{x.nom}</td>
+                      <td className="muted">{x.statut === "fixe" ? `fixe ${x.taux} %` : "remplaçant"}</td>
+                      <td className="num">heures du mois : {hm(x.avant)} → <strong>{hm(x.apres)}</strong></td>
+                      <td className="num muted">{x.statut === "fixe" ? `dû ${hm(x.du)}` : `voulu ${hm(x.volume ?? 0)}`}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        );
+      })}
     </div>
   );
 }
