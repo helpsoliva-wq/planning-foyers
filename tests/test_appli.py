@@ -577,6 +577,22 @@ def test_colloque_seulement_les_jours_choisis(client):
     jours = sorted({c["jour"] for c in e["cases"] if c.get("poste") == ids["Col"]})
     assert jours and set(jours) <= {3, 17, 31}, jours           # mercredis de mars 2027 : 3, 10, 17, 24, 31
     assert not e["fautes"], e["fautes"]
+    # On change les jours après coup : le mois déjà fait suit tout seul (le 17 part, le 10 revient si c'est sans faute).
+    regl["colloque"] = {**regl["colloque"], "sans_dates": ["2027-03-17", "2027-03-24", "2027-04-07"]}
+    m = client.put(f"/api/maisons/{mid}", json={"reglages": regl}).json()
+    suivi = m["colloque_suivi"]
+    e = client.get(f"/api/maisons/{mid}/mois/2027/3").json()
+    jours = {c["jour"] for c in e["cases"] if c.get("poste") == ids["Col"]}
+    if suivi["suivis"]:
+        assert 17 not in jours and 10 in jours and not e["fautes"], (jours, e["fautes"])
+    else:                                   # le mois ne peut pas suivre sans faute : rien n'est touché, on le dit
+        assert suivi["a_refaire"] == ["mars 2027"] and 17 in jours and 10 not in jours
+    # Enlever seulement un jour : toujours suivi, sans faute de plus.
+    regl["colloque"] = {**regl["colloque"], "sans_dates": ["2027-03-10", "2027-03-17", "2027-03-24", "2027-03-31", "2027-04-07"]}
+    m = client.put(f"/api/maisons/{mid}", json={"reglages": regl}).json()
+    assert m["colloque_suivi"]["suivis"] == ["mars 2027"]
+    e = client.get(f"/api/maisons/{mid}/mois/2027/3").json()
+    assert {c["jour"] for c in e["cases"] if c.get("poste") == ids["Col"]} <= {3} and not e["fautes"]
 
 
 def test_rendez_vous(client, maison):

@@ -160,6 +160,54 @@ def etat(s: Session, maison: Maison, m: Mois) -> dict:
     }
 
 
+def suivre_colloque(s: Session, maison: Maison, qui: str, enleves: set, remis: set) -> dict:
+    """
+    Les jours de colloque ont changé dans les règles : les mois déjà faits (pas encore validés) suivent tout seuls.
+    Un jour enlevé : les cases du colloque de ce jour partent. Un jour remis : chaque fixe libre ce jour-là reçoit
+    le colloque, sauf si cela crée une faute (alors rien n'est touché et le mois est signalé « à refaire »).
+    """
+    suivis, a_refaire = [], []
+    par_mois: dict = {}
+    for iso, sens in [(x, "enleve") for x in enleves] + [(x, "remis") for x in remis]:
+        par_mois.setdefault((int(iso[:4]), int(iso[5:7])), []).append((int(iso[8:10]), sens))
+    for (an, mo), jours in sorted(par_mois.items()):
+        m = s.scalar(select(Mois).where(Mois.maison_id == maison.id, Mois.annee == an, Mois.mois == mo))
+        if m is None or not m.plan:
+            continue
+        nom = f"{MOIS[mo - 1]} {an}"
+        if m.etat == "valide":
+            a_refaire.append(nom + " (déjà validé)")
+            continue
+        t = traducteur(s, maison, m)
+        if not t.postes_colloque:
+            continue
+        avant = instantane(m)
+        fautes_avant = len(controle(t, m.plan)[0]["fautes"])
+        cases = [dict(c) for c in m.plan["cases"]]
+        poste = next(x for x in t.postes if x.id in t.postes_colloque)
+        # Tout jour sans colloque de ce mois perd ses cases de colloque (même un jour resté en retard avant).
+        cases = [c for c in cases if not (c["jour"] in t.sans_colloque and c.get("poste") in t.postes_colloque)]
+        for jour, sens in jours:
+            if sens == "remis":
+                pris = {c["personne"] for c in cases if c["jour"] == jour}
+                for p in t.personnes:
+                    sa = (m.saisies or {}).get(str(p.id), {})
+                    absent = jour in set(sa.get("vacances", [])) | set(sa.get("absences", [])) | set(sa.get("arrets", []))
+                    if p.statut == "fixe" and poste.id in (p.postes or []) and p.id not in pris and not absent:
+                        cases.append({"jour": jour, "personne": p.id, "poste": poste.id, "compte": poste.compte})
+        nouveau = {**m.plan, "cases": cases}
+        fautes_apres = len(controle(t, nouveau)[0]["fautes"])
+        # Un jour remis n'est suivi que si le mois reste sans aucune faute ; sinon il faut le refaire.
+        if fautes_apres > fautes_avant or (fautes_apres and any(sens == "remis" for _, sens in jours)):
+            a_refaire.append(nom)
+            continue
+        m.plan = nouveau
+        noter(s, m, qui, "Jours de colloque changés dans les règles : " + ", ".join(
+            f"{'enlevé' if sens == 'enleve' else 'remis'} le {j}" for j, sens in sorted(jours)), avant)
+        suivis.append(nom)
+    return {"suivis": suivis, "a_refaire": a_refaire}
+
+
 def rendez_vous(t: Traducteur, m: Mois, plan_db: dict) -> list[dict]:
     """Les rendez-vous du mois, pour la bande au-dessus de la grille : jour, heure, poste, qui peut, qui y est."""
     sortie = []
@@ -174,6 +222,7 @@ def rendez_vous(t: Traducteur, m: Mois, plan_db: dict) -> list[dict]:
         ok = len(presents) == len(qui) and any(x.id in sur for x in qui) if e.get("tous") else bool(presents)
         sortie.append({"jour": e["jour"], "heure": e.get("heure", ""), "poste": po.id, "symbole": po.symbole,
                        "couleur": po.couleur, "personnes": [x.prenom for x in qui], "tous": bool(e.get("tous")),
+                       "sorte": e.get("sorte", "rdv"),
                        "presents": presents, "ok": ok})
     return sortie
 
@@ -518,12 +567,13 @@ def appliquer_modification(t: Traducteur, m: Mois, genre: str, d: dict) -> tuple
         if pas:
             raise ErreurMetier(f"{', '.join(pas)} ne fait pas le poste {po.symbole}. Cochez-le dans sa fiche, ou choisissez quelqu'un d'autre.")
         tous = bool(d.get("tous")) and len(qui) > 1
+        sorte = "colloque" if d.get("sorte") == "colloque" else "rdv"     # colloque pour un seul résident, ou rendez-vous
         heure = str(d.get("heure") or "")[:5]
         heure = heure if len(heure) == 5 and heure[2] == ":" and heure.replace(":", "").isdigit() else ""
         m.exceptions = [e for e in (m.exceptions or []) if not (e.get("genre") == "reserve" and e["poste"] == poste_id
                                                                  and e["jour"] == jour)]
         m.exceptions.append({"genre": "reserve", "poste": poste_id, "jour": jour, "personnes": [x.id for x in qui],
-                             "rdv": True, "tous": tous, "heure": heure})
+                             "rdv": True, "tous": tous, "heure": heure, "sorte": sorte})
         if tous:
             saisies = dict(m.saisies or {})
             for x in qui:
@@ -533,7 +583,7 @@ def appliquer_modification(t: Traducteur, m: Mois, genre: str, d: dict) -> tuple
                 saisies[str(x.id)] = sa
             m.saisies = saisies
         noms = (" et " if tous else " ou ").join(x.prenom for x in qui)
-        return f"Rendez-vous : {po.symbole}, {ph.date(jour)}{', ' + (heure[:2].lstrip('0') or '0') + ' h' + ('' if heure[3:] == '00' else ' ' + heure[3:]) if heure else ''}, avec {noms}", {jour}
+        return f"{'Colloque pour un résident' if sorte == 'colloque' else 'Rendez-vous'} : {po.symbole}, {ph.date(jour)}{', ' + (heure[:2].lstrip('0') or '0') + ' h' + ('' if heure[3:] == '00' else ' ' + heure[3:]) if heure else ''}, avec {noms}", {jour}
     raise ErreurMetier("Modification inconnue.")
 
 

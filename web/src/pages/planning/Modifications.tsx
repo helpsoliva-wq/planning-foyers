@@ -49,19 +49,20 @@ export default function Modification({ genre, e, base, onFermer, onEtat }: { gen
   const [accomp, setAccomp] = useState<number[]>([]);
   const [tous, setTous] = useState(false);
   const [heureRdv, setHeureRdv] = useState("");
+  const [sorte, setSorte] = useState<"rdv" | "colloque">("rdv");
   const [calcul, setCalcul] = useState<{ fraction: number } | null>(null);
   const [prop, setProp] = useState<{ travail: number; p: Proposition } | null>(null);
   const [tipee, setTipee] = useState<ListeTipee | null>(null);
   const [erreur, setErreur] = useState("");
   const [applique, setApplique] = useState(false);
 
-  const titres: Record<Genre, string> = { absent: "Quelqu'un est absent", besoin: "Plus ou moins de monde un jour", presence: "Quelqu'un doit être là", echange: "Échanger deux personnes", rdv: "Rendez-vous" };
+  const titres: Record<Genre, string> = { absent: "Quelqu'un est absent", besoin: "Plus ou moins de monde un jour", presence: "Quelqu'un doit être là", echange: "Échanger deux personnes", rdv: "Rendez-vous ou colloque pour un résident" };
   const sous: Record<Genre, string> = {
     absent: "Choisissez la personne et ses jours d'absence. L'appli propose 3 façons de la remplacer, en changeant le moins de cases possible. Aucun motif n'est demandé.",
     besoin: "Certains jours, il faut plus ou moins de monde sur un poste. Exemple : un résident rentre dans sa famille le week-end, il ne faut personne sur son accompagnement. Ou une sortie : il faut 2 personnes au lieu de 1.",
     presence: "Une personne doit travailler un jour précis. Exemple : elle accompagne un résident à un rendez-vous. L'appli s'arrange pour qu'elle soit là, et ajuste le reste. Aucun motif n'est demandé.",
     echange: "Deux personnes échangent leurs journées. L'appli dit tout de suite si la CCT le permet.",
-    rdv: "Un résident a un rendez-vous et il faut le bon accompagnant ce jour-là. Choisissez qui peut l'accompagner : BDM met sur le poste une personne qui peut être là. On n'écrit jamais le motif du rendez-vous.",
+    rdv: "Un résident a un rendez-vous, ou un colloque rien que pour lui, et il faut le bon accompagnant ce jour-là. Choisissez qui peut l'accompagner : BDM met sur le poste une personne qui peut être là. On n'écrit jamais le motif du rendez-vous.",
   };
 
   async function chercher() {
@@ -75,7 +76,7 @@ export default function Modification({ genre, e, base, onFermer, onEtat }: { gen
         setTipee(x.tipee ?? null);
         setApplique(true);
         const nouvelles = x.fautes.filter((f) => f.personne === personne || f.personne === personne2);
-        if (nouvelles.length) setErreur(`Attention : ${nouvelles.map((f) => f.texte).join(" ")} Vous pouvez revenir en arrière dans l'historique.`);
+        if (nouvelles.length) setErreur(`Attention : ${nouvelles.map((f) => f.texte).join(" ")} Vous pouvez revenir en arrière avec « Plus », puis « Historique ».`);
       } catch (x) { setErreur((x as Error).message); }
       return;
     }
@@ -89,7 +90,7 @@ export default function Modification({ genre, e, base, onFermer, onEtat }: { gen
     if (genre === "rdv") {
       if (poste === "") { setErreur("Choisissez l'accompagnement."); return; }
       if (!accomp.length) { setErreur("Choisissez au moins une personne qui peut accompagner."); return; }
-      Object.assign(donnees, { poste, personnes: accomp, tous: tous && accomp.length > 1, heure: heureRdv });
+      Object.assign(donnees, { poste, personnes: accomp, tous: tous && accomp.length > 1, heure: heureRdv, sorte });
       if (!e.mois.a_un_plan) {
         try {
           onEtat(await api.post<EtatMois>(`${base}/rdv`, donnees));
@@ -157,7 +158,7 @@ export default function Modification({ genre, e, base, onFermer, onEtat }: { gen
         <div className="grid-2" style={{ alignItems: "start" }}>
           <div className="col gap-16">
             {genre !== "echange" && e.fautes.length > 0 && (
-              <Alerte type="warn">Ce planning a déjà {e.fautes.length} faute{e.fautes.length > 1 ? "s" : ""} (onglet « Contrôle »). Tant qu'elles sont là, l'appli ne peut pas proposer de solution propre. Corrigez-les, ou revenez en arrière dans « Historique ».</Alerte>
+              <Alerte type="warn">Ce planning a déjà {e.fautes.length} faute{e.fautes.length > 1 ? "s" : ""} (onglet « Contrôle »). Tant qu'elles sont là, l'appli ne peut pas proposer de solution propre. Corrigez-les, ou revenez en arrière avec « Plus », puis « Historique ».</Alerte>
             )}
             {genre === "presence" && (
               <Champ label="Qui doit être là ?" aide={qui === "referent" ? "Le référent d'un poste = une personne qui connaît bien ce résident. On les coche dans « L'équipe », colonne « Référent·e »." : undefined}>
@@ -208,6 +209,12 @@ export default function Modification({ genre, e, base, onFermer, onEtat }: { gen
             )}
             {genre === "rdv" && (
               <>
+                <Champ label="C'est quoi ?">
+                  <div className="seg" style={{ alignSelf: "flex-start" }}>
+                    <button type="button" className={sorte === "rdv" ? "on" : ""} onClick={() => setSorte("rdv")}>Un rendez-vous</button>
+                    <button type="button" className={sorte === "colloque" ? "on" : ""} onClick={() => setSorte("colloque")}>Un colloque pour un résident</button>
+                  </div>
+                </Champ>
                 <Champ label="Pour quel accompagnement ?">
                   <select className="input" value={poste} onChange={(x) => { setPoste(x.target.value ? Number(x.target.value) : ""); setAccomp([]); }}>
                     <option value="">Choisir…</option>

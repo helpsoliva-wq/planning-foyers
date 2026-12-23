@@ -166,7 +166,7 @@ export type EtatMois = {
   verrous: { personne: number; jour: number }[];
   manques: { jour: number; poste: number; nombre: number; symbole: string }[];
   exceptions: { genre?: string; poste: number; jour: number; nombre?: number }[];
-  rendez_vous: { jour: number; heure: string; poste: number; symbole: string; couleur: string; personnes: string[]; tous: boolean; presents: string[]; ok: boolean }[];
+  rendez_vous: { sorte: "rdv" | "colloque"; jour: number; heure: string; poste: number; symbole: string; couleur: string; personnes: string[]; tous: boolean; presents: string[]; ok: boolean }[];
   fautes: Faute[];
   alertes: Faute[];
   mesures: Record<string, number>;

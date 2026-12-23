@@ -322,15 +322,21 @@ def changer_maison(mid: int, d: dict = Body(...), u: Utilisateur = Depends(utili
     for k in ("nom", "semaine_minutes", "jour_employeur", "premier_mois", "espace_equipe", "questionnaire_etape"):
         if k in d:
             setattr(m, k, d[k])
+    colloque = None
     if "reglages" in d:
         r = {k: v for k, v in d["reglages"].items() if k in REGLAGES_DEFAUT}
+        avant = set(reglages(m)["colloque"].get("sans_dates") or [])
         m.reglages = {**(m.reglages or {}), **r}
+        apres = set(reglages(m)["colloque"].get("sans_dates") or [])
+        if avant != apres and reglages(m)["colloque"].get("actif"):
+            s.flush()
+            colloque = service.suivre_colloque(s, m, u.email, apres - avant, avant - apres)
     if "priorites" in d:
         if sorted(d["priorites"]) != sorted(PRIORITES_DEFAUT):
             raise service.ErreurMetier("Ordre des priorités incomplet.")
         m.priorites = d["priorites"]
     s.commit()
-    return vue_maison(m)
+    return {**vue_maison(m), **({"colloque_suivi": colloque} if colloque else {})}
 
 
 def _entier(v, defaut=0) -> int:

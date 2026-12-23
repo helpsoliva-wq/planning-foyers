@@ -68,9 +68,13 @@ export default function EtapeRegles({ onSuivant, onRetour }: { onSuivant?: () =>
   async function enregistrer() {
     setCharge(true);
     try {
-      const m = await api.put<Maison>(`/maisons/${maison.id}`, { reglages: r });
+      const m = await api.put<Maison & { colloque_suivi?: { suivis: string[]; a_refaire: string[] } }>(`/maisons/${maison.id}`, { reglages: r });
       setMaison(m);
-      if (onSuivant) onSuivant(); else toast("Règles enregistrées.");
+      const c = m.colloque_suivi;
+      if (c && c.a_refaire.length) toast(`Règles enregistrées. À refaire pour suivre les nouveaux jours de colloque : ${c.a_refaire.join(", ")}.`, true);
+      else if (c && c.suivis.length) toast(`Règles enregistrées. Colloque mis à jour dans : ${c.suivis.join(", ")}.`);
+      else if (!onSuivant) toast("Règles enregistrées.");
+      if (onSuivant) onSuivant();
     } catch (x) {
       toast((x as Error).message, true);
     }
@@ -133,7 +137,7 @@ export default function EtapeRegles({ onSuivant, onRetour }: { onSuivant?: () =>
                       </div>
                     );
                   })}
-                  <div className="muted small">Un mois déjà fait ne change pas tout seul : il faut le refaire pour qu'il suive ces jours.</div>
+                  <div className="muted small">Quand vous enregistrez, les mois déjà faits suivent tout seuls. Si un mois ne peut pas suivre sans faute, BDM vous le dit.</div>
                 </div>
               </div>
             )}
