@@ -551,3 +551,29 @@ def test_la_page_d_entree_n_est_pas_gardee_par_le_navigateur(client):
     if r.status_code == 200:                    # les pages sont construites
         assert "no-cache" in r.headers.get("cache-control", "")
         assert "no-cache" in client.get("/m/1/mois/2027/2").headers.get("cache-control", "")
+
+
+def test_colloque_seulement_les_jours_choisis(client):
+    """Le colloque a lieu les jours choisis sur l'année : un mercredi enlevé n'a ni poste de colloque ni présence exigée."""
+    m = client.post("/api/maisons", json={"nom": "Maison du Colloque"}).json()
+    mid = m["id"]
+    client.put(f"/api/maisons/{mid}", json={"premier_mois": "2027-03", "jour_employeur": "2027-01-04"})
+    postes = POSTES + [{"symbole": "Col", "description": "Colloque", "debut": 13 * 60, "fin": 16 * 60, "pause": 0,
+                        "type": "court", "besoin": [0, 0, 9, 0, 0, 0, 0], "interim": "vide_permis"}]
+    m = client.put(f"/api/maisons/{mid}/postes", json=postes).json()
+    ids = {p["symbole"]: p["id"] for p in m["postes"]}
+    gens = equipe(ids)
+    for g in gens:
+        if g["statut"] == "fixe":
+            g["postes"] = g["postes"] + [ids["Col"]]
+    m = client.put(f"/api/maisons/{mid}/personnes", json=gens).json()
+    regl = {**m["reglages"], "colloque": {**m["reglages"]["colloque"], "actif": True, "jour_semaine": 2,
+                                          "postes": [ids["Col"]], "sans_dates": ["2027-03-10", "2027-03-24", "2027-04-07"]}}
+    m = client.put(f"/api/maisons/{mid}", json={"reglages": regl}).json()
+    assert m["reglages"]["colloque"]["sans_dates"] == ["2027-03-10", "2027-03-24", "2027-04-07"]
+    t = attendre(client, client.post(f"/api/maisons/{mid}/mois/2027/3/generer", json={}).json()["travail"])
+    assert t["etat"] == "fini", t
+    e = client.get(f"/api/maisons/{mid}/mois/2027/3").json()
+    jours = sorted({c["jour"] for c in e["cases"] if c.get("poste") == ids["Col"]})
+    assert jours and set(jours) <= {3, 17, 31}, jours           # mercredis de mars 2027 : 3, 10, 17, 24, 31
+    assert not e["fautes"], e["fautes"]

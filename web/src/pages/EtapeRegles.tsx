@@ -35,6 +35,26 @@ function Nombre({ valeur, choix, onChange }: { valeur: number; choix: number[]; 
 
 const JOUR_COURT = ["Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi"];
 
+const NOM_MOIS = ["Janvier", "Février", "Mars", "Avril", "Mai", "Juin", "Juillet", "Août", "Septembre", "Octobre", "Novembre", "Décembre"];
+
+/** Les 12 mois à partir du premier mois de la maison, avec les dates du jour de colloque dans chacun. */
+function moisColloque(premier: string, jourSemaine: number) {
+  const auj = new Date();
+  let [a, m] = /^\d{4}-\d{2}$/.test(premier) ? premier.split("-").map(Number) : [auj.getFullYear(), auj.getMonth() + 1];
+  const sortie: { cle: string; nom: string; jours: string[] }[] = [];
+  for (let k = 0; k < 12; k++) {
+    const jours: string[] = [];
+    const nb = new Date(a, m, 0).getDate();
+    for (let d = 1; d <= nb; d++) {
+      if ((new Date(a, m - 1, d).getDay() + 6) % 7 === jourSemaine) jours.push(`${a}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`);
+    }
+    sortie.push({ cle: `${a}-${m}`, nom: `${NOM_MOIS[m - 1]} ${a}`, jours });
+    m += 1;
+    if (m > 12) { m = 1; a += 1; }
+  }
+  return sortie;
+}
+
 export default function EtapeRegles({ onSuivant, onRetour }: { onSuivant?: () => void; onRetour?: () => void }) {
   const { maison, setMaison } = useMaison();
   const toast = useToast();
@@ -94,6 +114,27 @@ export default function EtapeRegles({ onSuivant, onRetour }: { onSuivant?: () =>
                   </div>
                 </div>
                 {r.colloque.postes.length === 0 && <div className="small muted">Choisissez au moins un poste, sinon le colloque n'est pas compté.</div>}
+                <div className="col gap-8">
+                  <div><span className="label">Quels jours dans l'année ?</span> <span className="muted small">Touchez un jour pour l'enlever ou le remettre. Un jour barré : pas de colloque.</span></div>
+                  {moisColloque(maison.premier_mois, r.colloque.jour_semaine).map((mo) => {
+                    const sans = r.colloque.sans_dates ?? [];
+                    const gardes = mo.jours.filter((j) => !sans.includes(j)).length;
+                    return (
+                      <div key={mo.cle} className="row-wrap">
+                        <span className="small strong" style={{ width: 130 }}>{mo.nom}</span>
+                        <div className="chips">
+                          {mo.jours.map((j) => {
+                            const on = !sans.includes(j);
+                            return <button key={j} type="button" className={on ? "chip on" : "chip"} style={on ? { background: "#134e4a", borderColor: "#134e4a", color: "#fff" } : { textDecoration: "line-through" }}
+                              onClick={() => colloque({ sans_dates: on ? [...sans, j] : sans.filter((x) => x !== j) })}>{Number(j.slice(8))}</button>;
+                          })}
+                        </div>
+                        <span className="muted small">{gardes === 0 ? "aucun colloque" : `${gardes} colloque${gardes > 1 ? "s" : ""}`}</span>
+                      </div>
+                    );
+                  })}
+                  <div className="muted small">Un mois déjà fait ne change pas tout seul : il faut le refaire pour qu'il suive ces jours.</div>
+                </div>
               </div>
             )}
           </Question>

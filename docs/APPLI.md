@@ -78,3 +78,10 @@ Pour travailler sur les pages (il faut Node) : `cd web && npm install && npm run
 - L'espace équipe (voir le planning, donner ses souhaits par un lien) : la case existe dans la maison, les pages pas encore.
 - La mise en ligne (Suisse) : sur le GO de Momo seulement.
 - Le glisser-déposer des vacances dans le suivi sur 12 mois (aujourd'hui : par mois, onglet « Vacances et compteurs »).
+
+## Les jours de colloque, choisis sur l'année
+
+Dans « Règles et réglages », la question du colloque montre les 12 mois à venir avec chaque date du jour de colloque.
+On touche une date pour l'enlever ou la remettre (`reglages.colloque.sans_dates`, dates AAAA-MM-JJ). Un jour enlevé :
+aucune présence exigée, et le poste qui n'existe que pour le colloque (journée courte, besoin seulement ce jour de la
+semaine) vaut 0 ce jour-là. Un mois déjà fait ne change pas tout seul : il faut le refaire.

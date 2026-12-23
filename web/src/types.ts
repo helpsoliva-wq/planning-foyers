@@ -61,7 +61,7 @@ export type Reglages = {
   semaine_max_remplacant: number;
   semaine_mode_remplacant: "strict" | "moyenne2" | "alerte";
   depassement_volume_remplacant: number;
-  colloque: { actif: boolean; jour_semaine: number; postes: number[]; sans: number[] };
+  colloque: { actif: boolean; jour_semaine: number; postes: number[]; sans: number[]; sans_dates?: string[] };
   delai_communication_jours: number;
 };
 

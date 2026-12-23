@@ -41,7 +41,8 @@ REGLAGES_DEFAUT: dict = {
     "semaine_max_remplacant": 50 * H,
     "semaine_mode_remplacant": "alerte",   # alerte (permis, on prévient) | strict | moyenne2
     "depassement_volume_remplacant": 12 * H,   # un remplaçant peut dépasser son volume habituel de 12 h au plus
-    "colloque": {"actif": False, "jour_semaine": 2, "postes": [], "sans": []},
+    "colloque": {"actif": False, "jour_semaine": 2, "postes": [], "sans": [],
+                 "sans_dates": []},      # les jours (AAAA-MM-JJ) où le colloque n'a pas lieu, choisis sur l'année
     "delai_communication_jours": 14,   # CCT 3.11 al. 6 : planning communiqué 2 semaines à l'avance
 }
 
@@ -262,6 +263,15 @@ class Traducteur:
         self.mois_avant = mois_avant
         self.saisies_annee = saisies_annee or {}
         self.objectifs = {p.id: objectif(maison, m, p, self.plans_annee, self.saisies_annee) for p in self.personnes}
+        # Les jours de colloque enlevés ce mois-ci, et les postes qui n'existent que pour le colloque.
+        c = self.r["colloque"]
+        prefixe = f"{m.annee:04d}-{m.mois:02d}-"
+        self.sans_colloque = ({int(x[8:10]) for x in c.get("sans_dates") or [] if str(x).startswith(prefixe)}
+                              | {int(x) for x in c.get("sans") or []}) if c.get("actif") else set()
+        js_c = int(c.get("jour_semaine", 2))
+        self.postes_colloque = {p.id for p in self.postes if c.get("actif") and p.id in (c.get("postes") or [])
+                                and p.type == "court" and p.besoin[js_c] > 0
+                                and not any(n for k, n in enumerate(p.besoin) if k != js_c)}
         # Les besoins : un par poste qui en a un.
         self.besoin_de_poste: dict[int, int] = {}
         for p in self.postes:
@@ -280,9 +290,17 @@ class Traducteur:
         for e in self._exceptions(p.id):
             if e["jour"] == d:
                 return int(e["nombre"])
+        if d in self.sans_colloque and p.id in self.postes_colloque:
+            return 0                                    # pas de colloque ce jour-là : le poste du colloque n'existe pas
         if d in self.feries and p.besoin_ferie is not None:
             return p.besoin_ferie
         return int(p.besoin[self.js(d)])
+
+    def _exceptions_besoin(self, poste_id: int) -> dict:
+        """Les jours où il en faut un autre nombre : les jours sans colloque, puis les changements du mois."""
+        sortie = {str(d): 0 for d in sorted(self.sans_colloque)} if poste_id in self.postes_colloque else {}
+        sortie.update({str(e["jour"]): int(e["nombre"]) for e in self._exceptions(poste_id)})
+        return sortie
 
     def dates_poste(self, p: Poste) -> list[int]:
         return [d for d in range(1, self.nd + 1) if self.nombre_voulu(p, d) > 0]
@@ -312,8 +330,7 @@ class Traducteur:
                             "dates": self.dates_poste(p),
                             "manque": MANQUE.get(p.interim, "interim"),
                             **({"nombre_ferie": p.besoin_ferie} if p.besoin_ferie is not None else {}),
-                            **({"exceptions": {str(e["jour"]): int(e["nombre"]) for e in self._exceptions(pid)}}
-                               if self._exceptions(pid) else {})})
+                            **({"exceptions": self._exceptions_besoin(pid)} if self._exceptions_besoin(pid) else {})})
         # Cases posées : verrous et cases aux heures modifiées.
         poses: dict[int, list] = {}
         verrous_set = {(v["personne"], v["jour"]) for v in (verrous if verrous is not None else (m.verrous or []))}
@@ -421,7 +438,7 @@ class Traducteur:
             return []
         sortie = []
         for d in range(1, self.nd + 1):
-            if self.js(d) != int(c["jour_semaine"]) or d in self.feries or d in c.get("sans", []):
+            if self.js(d) != int(c["jour_semaine"]) or d in self.feries or d in self.sans_colloque:
                 continue
             qui = [q["id"] for q in personnes if q["statut"] == "fixe" and d not in q["absences"]
                    and any(x in q["postes"] for x in postes)]
