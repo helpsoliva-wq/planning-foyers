@@ -703,7 +703,8 @@ def diagnostiquer(pb: dict, coeurs: int = 4, temps: float = 5.0) -> list[str]:
 
 
 def reparer(pb: dict, plan_avant: dict, solutions: int = 3, max_changements: int = 6,
-            temps: float = 9.0, coeurs: int = 4, remplacants_dabord: bool = False) -> list[dict]:
+            temps: float = 9.0, coeurs: int = 4, remplacants_dabord: bool = False,
+            a_couvrir: list | None = None) -> list[dict]:
     """
     Après une modification du problème (absent, besoin changé, présence requise), cherche les
     meilleures réparations : d'abord aucun poste « jamais en intérim » vide, puis le moins
@@ -712,6 +713,10 @@ def reparer(pb: dict, plan_avant: dict, solutions: int = 3, max_changements: int
 
     `remplacants_dabord` : une nouvelle case est donnée de préférence à un remplaçant ; un fixe n'est
     déplacé ou ajouté que si aucun remplaçant ne peut (l'intérim reste le dernier recours).
+
+    `a_couvrir` : des places [besoin, jour] d'un poste « peut rester vide » qu'il faut quand même essayer de
+    donner à quelqu'un de l'équipe (une absence sur un poste qu'on remplace, mais jamais par l'intérim).
+    Laisser une de ces places vide coûte plus que quelques cases changées, et moins qu'un intérim ailleurs.
     """
     t0 = time.time()
     mo = Modele(pb)
@@ -743,6 +748,9 @@ def reparer(pb: dict, plan_avant: dict, solutions: int = 3, max_changements: int
         touche = [v for (n, d, p), v in nouveaux.items() if n in fixes]
         if touche:
             obj = obj + 15 * 10 ** 3 * sum(touche)
+    vides = [mo.manque[b, d] for b, d in (a_couvrir or []) if (b, d) in mo.manque]
+    if vides:
+        obj = obj + 4 * 10 ** 4 * sum(vides)
     mo.m.minimize(obj)
     mo.indices(plan_avant)
     sorties = []

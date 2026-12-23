@@ -40,6 +40,12 @@ REGLAGES_DEFAUT: dict = {
     "quota_annuel_remplacant": 1860 * H,   # 155 h × 12
     "semaine_max_remplacant": 50 * H,
     "semaine_mode_remplacant": "alerte",   # alerte (permis, on prévient) | strict | moyenne2
+    # Quand il manque du monde : "equilibre" = des heures bien égales chaque mois ; "econome" = le moins d'intérim
+    # possible (une personne peut faire plus d'heures un mois, et moins les mois suivants).
+    "mode_cout": "equilibre",
+    "econome_fixe_plus": 16 * H,           # en mode économe : un fixe peut finir jusqu'à 16 h au-dessus de son dû
+    "econome_solde_max": 24 * H,           # … tant que son avance cumulée ne dépasse pas 24 h
+    "econome_remplacant_plus": 36 * H,     # … et un remplaçant jusqu'à 36 h au-dessus de son volume habituel
     "depassement_volume_remplacant": 12 * H,   # un remplaçant peut dépasser son volume habituel de 12 h au plus
     "colloque": {"actif": False, "jour_semaine": 2, "postes": [], "sans": [],
                  "sans_dates": []},      # les jours (AAAA-MM-JJ) où le colloque n'a pas lieu, choisis sur l'année
@@ -161,6 +167,28 @@ def minutes_personne(plan_db: dict, personne_id: int) -> int:
     return tot + plan_db.get("credits", {}).get(str(personne_id), 0)
 
 
+def ecarts_avant(maison: Maison, m: Mois, p: Personne, plans: dict, saisies_annee: dict) -> int:
+    """
+    Mode économe : l'avance (+) ou le retard (−) pris par une personne dans les mois déjà faits de l'année.
+    Fixe : heures faites (vacances et absences comptées) moins le dû. Remplaçant : heures faites moins son volume.
+    """
+    vj, total = valeur_jour(maison), 0
+    for mo in range(1, m.mois):
+        plan = plans.get((m.annee, mo))
+        if not plan:
+            continue
+        fait = minutes_personne(plan, p.id)
+        if p.statut != "fixe":
+            total += fait - p.volume_mois
+            continue
+        sa = (saisies_annee.get(mo) or {}).get(str(p.id), {})
+        ouvres = set(jours_ouvres(maison, m.annee, mo))
+        off = [d for d in set(sa.get("vacances", [])) | set(sa.get("absences", [])) if d in ouvres]
+        fait += len(off) * vj * p.taux // 100 + int(sa.get("credit_absent", 0))
+        total += fait - a_faire_calcule(maison, m.annee, mo) * p.taux // 100
+    return total
+
+
 def objectif(maison: Maison, m: Mois, p: Personne, plans: dict | None = None,
              saisies_annee: dict | None = None) -> Objectif:
     """`saisies_annee` : {mois: saisies} des autres mois de l'année (pour voir les vacances posées d'avance)."""
@@ -178,16 +206,29 @@ def objectif(maison: Maison, m: Mois, p: Personne, plans: dict | None = None,
         if jours_off:
             detail.append(f"{len(jours_off)} jour(s) de vacances ou d'absence comptés faits : "
                           f"{len(jours_off)} × {hm(vj)} × {p.taux} % = {hm(credit)}")
+        econome = r["mode_cout"] == "econome"
         solde = s.get("solde", p.solde) or 0
+        if econome and s.get("solde") is None:
+            avance = ecarts_avant(maison, m, p, plans or {}, saisies_annee or {})
+            if avance:
+                detail.append(f"Mois déjà faits : {hm(avance, signe=True)} par rapport au dû")
+            solde += avance
         correction = 0
         if r["retour_solde"] and solde:
             reste = mois_restants(m.annee, m.mois, p.fin_contrat)
+            if econome:
+                reste = min(reste, 3)            # l'avance d'un mois chargé se rend vite, sur les 3 mois suivants
             correction = int(solde / reste)
             if correction:
                 detail.append(f"Solde tipee {hm(solde, signe=True)} réparti sur {reste} mois : "
                               f"{hm(-correction, signe=True)} ce mois")
         cible = max(0, du - correction)
-        maximum = max(du, cible) + r["tolerance_haute"]
+        plus = r["tolerance_haute"]
+        if econome:                              # plutôt qu'un intérim : quelques heures de plus, rendues ensuite
+            plus = max(plus, min(r["econome_fixe_plus"], max(0, r["econome_solde_max"] - solde)))
+            if plus:
+                detail.append(f"Pour éviter l'intérim : jusqu'à {hm(plus)} de plus ce mois, rendues les mois suivants")
+        maximum = max(du, cible) + plus
         cible = min(cible, maximum)
         marge = pref.get("marge")                    # P7 : [x, y] heures sous l'objectif
         if marge:
@@ -213,7 +254,9 @@ def objectif(maison: Maison, m: Mois, p: Personne, plans: dict | None = None,
         rythme = ry["rythme"]
     else:                                        # tout le mois en vacances : rien à faire ce mois
         ry, rythme = {"message": "ok"}, 0
-    maximum = min(reste_annee, rythme, volume + r["depassement_volume_remplacant"])
+    econome = r["mode_cout"] == "econome"
+    depasse = max(r["depassement_volume_remplacant"], r["econome_remplacant_plus"]) if econome else r["depassement_volume_remplacant"]
+    maximum = min(reste_annee, rythme, volume + depasse)
     detail = [f"Volume habituel : {hm(volume)} par mois",
               f"Quota de l'année : {hm(fait)} faites sur {hm(quota)}, il reste {hm(reste_annee)}"]
     if travailles == restants:
@@ -223,6 +266,13 @@ def objectif(maison: Maison, m: Mois, p: Personne, plans: dict | None = None,
         detail.append(f"Rythme pour finir l'année dans le quota : {hm(rythme)} ce mois "
                       f"({nb} mois travaillés sur les {restants} qui restent, vacances enlevées)")
     cible = min(volume, maximum)
+    if econome:
+        avance = ecarts_avant(maison, m, p, plans or {}, saisies_annee or {})
+        detail.append(f"Pour éviter l'intérim : jusqu'à {hm(depasse)} de plus que le volume habituel")
+        if avance > 0:                           # un mois chargé avant : un peu moins les mois suivants
+            moins = avance // min(restants, 3)
+            cible = max(0, cible - moins)
+            detail.append(f"Mois déjà faits : {hm(avance, signe=True)} par rapport au volume, donc {hm(moins)} de moins visées ce mois")
     credit = len(jours_off) * 0       # un remplaçant à l'heure n'a pas de crédit de vacances
     # Fenêtre [0, volume] : un remplaçant sous son volume n'est pas pénalisé autant qu'un fixe sous son dû.
     # Les heures vont donc d'abord aux fixes (qui doivent atteindre leur dû), puis aux remplaçants.

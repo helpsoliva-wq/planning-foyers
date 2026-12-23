@@ -431,9 +431,17 @@ def proposer(s: Session, maison: Maison, m: Mois, genre: str, donnees: dict) -> 
     pb = t.probleme(copie.plan, copie.verrous)
     plan_avant = t.plan_vers_moteur(copie.plan)
     # Les remplaçants d'abord : un fixe n'est déplacé que si aucun remplaçant ne peut (demande de Momo, 20/12/2026).
-    solutions = appeler(maison, "reparer", {"probleme": pb, "plan": plan_avant, "solutions": 3, "temps": 9,
+    # Une absence sur un poste qu'on remplace mais « peut rester vide » (jamais d'intérim) : l'équipe d'abord.
+    a_couvrir = []
+    for x in donnees.get("_retirees", []):
+        po = next((q for q in t.postes if q.id == x.get("poste")), None)
+        if po is not None and x.get("remplace") is not False and po.interim == "vide_permis" and po.id in t.besoin_de_poste:
+            a_couvrir.append([t.besoin_de_poste[po.id], int(x["jour"])])
+    # On en demande 6 pour en garder 3 qui disent vraiment des choses différentes.
+    solutions = appeler(maison, "reparer", {"probleme": pb, "plan": plan_avant, "solutions": 6, "temps": 12,
                                             "max_changements": donnees.get("max_changements", 6),
-                                            "remplacants_dabord": True}, delai=60)
+                                            "remplacants_dabord": True,
+                                            **({"a_couvrir": a_couvrir} if a_couvrir else {})}, delai=60)
     res_avant, _ = controle(t0, m.plan)
     compteurs_avant = res_avant["compteurs"]
     interim_avant = sum(x["nombre"] for x in t0.manques_calcules(m.plan))
@@ -458,6 +466,8 @@ def proposer(s: Session, maison: Maison, m: Mois, genre: str, donnees: dict) -> 
         if cle in vus:
             continue
         vus.add(cle)
+        if len(sorties) == 3:
+            break
         sorties.append({"rang": len(sorties) + 1, "source": i, "phrases": phrases, "interim_plus": interim_plus,
                         "changements": changements, "interim": sol.get("interim", 0),
                         "manques": [{**x, "symbole": ph.poste(t.num_poste[x["poste"]]), "date": ph.date(x["jour"], court=True)}
@@ -515,7 +525,13 @@ def resume_solution(t: Traducteur, ph: Phrases, genre: str, d: dict, plan_avant:
                 x = next(q for q in t.personnes if q.id == nouveaux[0])
                 phrases.append(f"{quoi} : {x.nom_complet} le reprend ({'remplaçant' if x.statut != 'fixe' else 'fixe'}).")
             else:
-                phrases.append(f"{quoi} : personne de l'équipe ne peut, il est à demander à l'intérim.")
+                po = next((q for q in t.postes if q.id == r["poste"]), None)
+                if po is not None and po.interim == "vide_permis":
+                    phrases.append(f"{quoi} : personne de l'équipe ne peut, il reste vide (jamais d'intérim sur ce poste).")
+                elif po is not None and po.interim == "jamais":
+                    phrases.append(f"{quoi} : personne de l'équipe ne peut, et ce poste ne va jamais à l'intérim. À régler à la main.")
+                else:
+                    phrases.append(f"{quoi} : personne de l'équipe ne peut, il est à demander à l'intérim.")
     return phrases
 
 

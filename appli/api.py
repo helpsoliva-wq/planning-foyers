@@ -894,7 +894,7 @@ def proposer(mid: int, an: int, mo: int, d: dict = Body(...), u: Utilisateur = D
     def faire(s2: Session):
         return service.proposer(s2, s2.get(Maison, mid), s2.get(Mois, x.id), genre, donnees)
 
-    return {"travail": travaux.lancer(m.id, x.id, "proposer", 12, faire)}
+    return {"travail": travaux.lancer(m.id, x.id, "proposer", 16, faire)}
 
 
 @app.post("/api/maisons/{mid}/mois/{an}/{mo}/rdv")

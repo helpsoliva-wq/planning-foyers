@@ -188,6 +188,19 @@ def test_reglage_se_remplace_par_poste(client, maison):
     assert next(p for p in m2["postes"] if p["symbole"] == "Adm")["remplace"] is True
     e = client.get(f"/api/maisons/{mid}/mois/2027/2").json()
     assert next(p for p in e["postes"] if p["symbole"] == "Adm")["se_remplace"] is True
+    # Poste « on remplace » mais « peut rester vide » (comme la VOD) : quelqu'un de l'équipe le reprend, jamais l'intérim.
+    adm = next(p for p in e["postes"] if p["symbole"] == "Adm")
+    c = next((c for c in e["cases"] if c["poste"] == adm["id"] and c["jour"] >= 8), None)
+    if c is not None:
+        tid = client.post(f"/api/maisons/{mid}/mois/2027/2/proposer",
+                          json={"genre": "absent", "donnees": {"personne": c["personne"], "jours": [c["jour"]]}}).json()["travail"]
+        sols = attendre(client, tid, 60)["resultat"]["solutions"]
+        assert sols and sols[0]["fautes"] == 0 and sols[0]["interim_plus"] <= 0, sols[:1]
+        assert "le reprend" in sols[0]["phrases"][0], sols[0]["phrases"]
+        assert any(x["jour"] == c["jour"] and x["poste"] == adm["id"] and x["personne"] != c["personne"]
+                   for x in sols[0]["plan"]["cases"])
+        cles = [(tuple(x["phrases"]), x["interim_plus"]) for x in sols]
+        assert len(cles) == len(set(cles)) and len(sols) <= 3
     m3 = client.put(f"/api/maisons/{mid}/postes", json=m["postes"]).json()
     assert next(p for p in m3["postes"] if p["symbole"] == "Adm")["remplace"] is None
 
@@ -641,3 +654,24 @@ def test_colloque_le_premier_du_mois_ne_bloque_pas():
     assert Traducteur._deja_au_bout(au_bout, 1) and not Traducteur._deja_au_bout(au_bout, 2)
     assert not Traducteur._deja_au_bout({"max_affilee": 3, "avant": {"jours": [{"j": -3}, {"j": -1}, {"j": 0}]}}, 1)
     assert not Traducteur._deja_au_bout({"max_affilee": 3}, 1)
+
+
+def test_mode_econome(client, maison):
+    """« Le moins d'intérim possible » : plus d'heures permises un mois, et l'avance se rend les mois suivants."""
+    from appli.traduction import H
+    mid = maison["id"]
+    m0 = client.get(f"/api/maisons/{mid}").json()
+    e = client.get(f"/api/maisons/{mid}/mois/2027/3").json()
+    fixe = next(x for x in e["lignes"] if x["statut"] == "fixe")
+    remp = next(x for x in e["lignes"] if x["statut"] == "remplacant")
+    assert fixe["maximum"] <= max(fixe["du"], fixe["cible"])                 # équilibre : jamais au-dessus du dû
+    m = client.put(f"/api/maisons/{mid}", json={"reglages": {**m0["reglages"], "mode_cout": "econome"}}).json()
+    assert m["reglages"]["mode_cout"] == "econome"
+    e2 = client.get(f"/api/maisons/{mid}/mois/2027/3").json()
+    fixe2 = next(x for x in e2["lignes"] if x["id"] == fixe["id"])
+    remp2 = next(x for x in e2["lignes"] if x["id"] == remp["id"])
+    assert max(fixe2["du"], fixe2["cible"]) < fixe2["maximum"] <= fixe2["du"] + 40 * H
+    assert remp2["maximum"] >= remp["maximum"]
+    assert any("éviter l'intérim" in x for x in fixe2["objectif_detail"])
+    assert client.get(f"/api/maisons/{mid}/mois/2027/2").status_code == 200
+    client.put(f"/api/maisons/{mid}", json={"reglages": m0["reglages"]})

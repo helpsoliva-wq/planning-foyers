@@ -101,6 +101,12 @@ export default function EtapeRegles({ onSuivant, onRetour }: { onSuivant?: () =>
           <Question titre="Combien de jours de travail à la suite, au maximum ?" aide="Après, la personne a au moins un jour libre.">
             <Nombre valeur={r.max_affilee_fixe} choix={[3, 4, 5]} onChange={(v) => maj({ max_affilee_fixe: v, max_affilee_remplacant: v })} />
           </Question>
+          <Question titre="Quand il manque du monde, que préférez-vous ?" aide={(r.mode_cout ?? "equilibre") === "econome"
+            ? "BDM évite l'intérim, qui coûte cher. Certains mois, une personne fait quelques heures de plus, et BDM lui en donne moins les mois suivants. Un fixe : au plus 16 h de plus dans un mois, et jamais plus de 24 h d'avance."
+            : "Chacun fait ses heures chaque mois, sans dépasser. S'il manque du monde, BDM demande l'intérim."}>
+            <Segment valeur={r.mode_cout ?? "equilibre"} onChange={(v) => maj({ mode_cout: v })}
+              options={[{ v: "equilibre", l: "Des heures égales chaque mois" }, { v: "econome", l: "Le moins d'intérim possible" }]} />
+          </Question>
           <Question titre="Y a-t-il un colloque d'équipe chaque semaine ?" aide="Ce jour-là, l'appli met tous les fixes au travail.">
             <Segment valeur={r.colloque.actif ? 1 : 0} onChange={(v) => colloque({ actif: v === 1 })} options={[{ v: 0, l: "Non" }, { v: 1, l: "Oui" }]} />
             {r.colloque.actif && (
