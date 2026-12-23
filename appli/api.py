@@ -25,7 +25,7 @@ from sqlalchemy.orm import Session
 
 from . import coller, config, service, travaux
 from .anonymat import FuiteDeNom
-from .base import Acces, Connexion, Historique, Invitation, Maison, Mois, Personne, Poste, Travail, Utilisateur, maintenant, session
+from .base import Acces, Connexion, Historique, Invitation, JournalAcces, Maison, Mois, Personne, Poste, Travail, Utilisateur, maintenant, session
 from .feries import feries_vaud
 from .phrases import MOIS
 from .securite import (DUREE_CODE, DUREE_SESSION, code, empreinte, empreinte_code, envoyer_code, jeton,
@@ -47,6 +47,28 @@ INSCRIPTION_OUVERTE = os.environ.get("PF_INSCRIPTION_OUVERTE", "1") == "1"
 coller_a_verifier = "Horaire à vérifier"
 COULEURS = ["#2563eb", "#059669", "#d97706", "#7c3aed", "#db2777", "#0891b2", "#65a30d", "#dc2626",
             "#4f46e5", "#0d9488", "#ca8a04", "#9333ea"]
+
+
+EN_TETES = {
+    "X-Content-Type-Options": "nosniff",                      # le navigateur ne devine pas le type d'un fichier
+    "X-Frame-Options": "DENY",                                # BDM ne s'affiche jamais dans la page d'un autre site
+    "Referrer-Policy": "no-referrer",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+    "Content-Security-Policy": ("default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
+                                "font-src 'self' data:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"),
+}
+
+
+@app.middleware("http")
+async def _en_tetes_de_securite(requete: Request, suite):
+    reponse = await suite(requete)
+    for k, v in EN_TETES.items():
+        reponse.headers.setdefault(k, v)
+    if config.COOKIE_SECURISE:                                # en ligne : toujours en connexion chiffrée
+        reponse.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+    if requete.url.path.startswith("/api/"):
+        reponse.headers.setdefault("Cache-Control", "no-store")
+    return reponse
 
 
 @app.exception_handler(service.ErreurMetier)
@@ -83,7 +105,36 @@ def utilisateur(pf_session: Optional[str] = Cookie(default=None), s: Session = D
     u = s.get(Utilisateur, c.utilisateur_id)
     if not u:
         raise HTTPException(401, "Connectez-vous.")
+    # Déconnexion automatique après un long moment sans rien faire.
+    ici = maintenant()
+    if c.vue_le and ici - c.vue_le > dt.timedelta(minutes=config.INACTIVITE_MINUTES):
+        s.delete(c)
+        noter_acces(s, u.email, "inactif")
+        s.commit()
+        raise HTTPException(401, "Vous avez été déconnecté après un long moment sans activité.")
+    if not c.vue_le or ici - c.vue_le > dt.timedelta(minutes=1):
+        c.vue_le = ici
+        s.commit()
     return u
+
+
+def noter_acces(s: Session, email: str, evenement: str, requete: Optional[Request] = None):
+    adresse = requete.client.host if requete is not None and requete.client else ""
+    s.add(JournalAcces(email=email[:200], evenement=evenement, adresse=adresse[:60]))
+
+
+def bloque(s: Session, email: str) -> bool:
+    """Trop de mauvais mots de passe pour cette adresse dans les dernières minutes (depuis la dernière réussite)."""
+    depuis = maintenant() - dt.timedelta(minutes=config.BLOCAGE_MINUTES)
+    lignes = s.scalars(select(JournalAcces).where(JournalAcces.email == email, JournalAcces.quand >= depuis,
+                                                  JournalAcces.evenement.in_(("refus", "connexion")))
+                       .order_by(JournalAcces.id.desc()).limit(config.ESSAIS_MAX)).all()
+    refus = 0
+    for x in lignes:
+        if x.evenement != "refus":
+            break
+        refus += 1
+    return refus >= config.ESSAIS_MAX
 
 
 REGLER_REFUSE = "Seule la personne qui a réglé cette maison peut changer ça."
@@ -126,7 +177,7 @@ def _ouvrir(s: Session, u: Utilisateur, reponse: Response) -> dict:
 
 
 @app.post("/api/compte")
-def creer_compte(reponse: Response, d: dict = Body(...), s: Session = Depends(db)):
+def creer_compte(reponse: Response, requete: Request, d: dict = Body(...), s: Session = Depends(db)):
     if not INSCRIPTION_OUVERTE and _invitation(s, d.get("invitation")) is None:
         raise HTTPException(403, "Les comptes sont ouverts par l'administrateur.")
     email = (d.get("email") or "").strip().lower()
@@ -140,15 +191,25 @@ def creer_compte(reponse: Response, d: dict = Body(...), s: Session = Depends(db
     premier = s.scalar(select(Utilisateur).limit(1)) is None
     u = Utilisateur(email=email, nom=(d.get("nom") or "").strip(), mot_de_passe=empreinte(mdp), administrateur=premier)
     s.add(u)
+    noter_acces(s, email, "compte", requete)
     s.commit()
     return _ouvrir(s, u, reponse)
 
 
 @app.post("/api/connexion")
-def connexion(reponse: Response, d: dict = Body(...), s: Session = Depends(db)):
-    u = s.scalar(select(Utilisateur).where(Utilisateur.email == (d.get("email") or "").strip().lower()))
+def connexion(reponse: Response, requete: Request, d: dict = Body(...), s: Session = Depends(db)):
+    email = (d.get("email") or "").strip().lower()[:200]
+    # Le blocage vaut pour toute adresse, connue ou non : on ne dit jamais si un compte existe.
+    if bloque(s, email):
+        noter_acces(s, email, "bloque", requete)
+        s.commit()
+        raise HTTPException(429, f"Trop d'essais. Par sécurité, attendez {config.BLOCAGE_MINUTES} minutes avant de réessayer.")
+    u = s.scalar(select(Utilisateur).where(Utilisateur.email == email))
     if not u or not verifier_mot_de_passe(d.get("mot_de_passe") or "", u.mot_de_passe):
+        noter_acces(s, email, "refus", requete)
+        s.commit()
         raise service.ErreurMetier("Adresse ou mot de passe incorrect.")
+    noter_acces(s, email, "connexion", requete)
     return _ouvrir(s, u, reponse)
 
 
@@ -172,10 +233,23 @@ def connexion_code(reponse: Response, d: dict = Body(...), pf_session: Optional[
 def deconnexion(reponse: Response, pf_session: Optional[str] = Cookie(default=None), s: Session = Depends(db)):
     c = s.scalar(select(Connexion).where(Connexion.jeton == (pf_session or "")))
     if c:
+        u = s.get(Utilisateur, c.utilisateur_id)
+        if u:
+            noter_acces(s, u.email, "deconnexion")
         s.delete(c)
         s.commit()
     reponse.delete_cookie("pf_session")
     return {"ok": True}
+
+
+@app.get("/api/maisons/{mid}/journal_acces")
+def journal_acces(mid: int, u: Utilisateur = Depends(utilisateur), s: Session = Depends(db)):
+    """Les dernières connexions des personnes qui ont accès à cette maison (pour la personne qui la règle)."""
+    maison_de(s, u, mid, regler=True)
+    emails = [a.utilisateur.email for a in s.scalars(select(Acces).where(Acces.maison_id == mid)).all()]
+    lignes = s.scalars(select(JournalAcces).where(JournalAcces.email.in_(emails))
+                       .order_by(JournalAcces.id.desc()).limit(60)).all()
+    return [{"quand": x.quand.isoformat() + "Z", "email": x.email, "evenement": x.evenement} for x in lignes]
 
 
 @app.get("/api/moi")

@@ -50,7 +50,7 @@ export default function Auth({ mode }: { mode: "connexion" | "inscription" }) {
             <div><Sparkles size={18} /><span>Chaque case explique son choix. Les heures sont justes à la minute près.</span></div>
           </div>
         </div>
-        <div className="small" style={{ color: "#5eead4" }}>Les noms restent dans l'appli. Le calcul ne reçoit que des numéros.</div>
+        <div className="small" style={{ color: "#5eead4" }}>Les noms restent dans l'appli. Le calcul ne reçoit que des numéros. <Link to="/securite" style={{ color: "#fff", textDecoration: "underline" }}>La sécurité de BDM</Link></div>
       </div>
       <div className="auth-droite">
         <form className="auth-form" onSubmit={envoyer}>

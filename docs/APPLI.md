@@ -95,3 +95,17 @@ génération. Stocké comme une exception `reserve` marquée `rdv` (plus un `req
 « Rendez-vous du mois » au-dessus de la grille dit qui y est ; la croix l'enlève (`DELETE …/rdv`).
 
 Un colloque le 1er du mois : la personne qui finit le mois d'avant sur son maximum de jours à la suite en est dispensée.
+
+## Sécurité
+
+- Blocage : 5 mauvais mots de passe de suite pour une adresse (connue ou non) la bloquent 15 minutes (`PF_ESSAIS_MAX`,
+  `PF_BLOCAGE_MINUTES`), réponse 429. On ne dit jamais si un compte existe.
+- Journal des accès (`journal_acces`) : connexion, refus, blocage, déconnexion, compte créé, déconnexion pour inactivité.
+  Jamais de mot de passe. La personne qui règle la maison le voit dans « Qui a accès à cette maison ».
+- Déconnexion automatique après `PF_INACTIVITE_MINUTES` (480 par défaut) sans activité.
+- En-têtes du navigateur sur toutes les réponses (CSP, pas d'affichage dans un cadre, pas de devinette de type) ;
+  les réponses de l'API ne sont jamais gardées en cache.
+- `tests/test_securite.py` essaie CHAQUE route : sans compte (401), avec le compte d'une autre maison (404), avec une
+  personne invitée sur les réglages (403). Une route ajoutée plus tard est couverte sans y penser.
+- `outils/verifier_securite.sh` : ces essais + `pip-audit` + `npm audit`. À lancer avant chaque mise en ligne.
+- Page publique `/securite` : ce que BDM garde, ne garde jamais, et ce qui le protège.

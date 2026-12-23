@@ -8,6 +8,7 @@ import Auth from "./pages/Auth";
 import Maisons from "./pages/Maisons";
 import EspaceMaison from "./pages/EspaceMaison";
 import Invitation, { CLE_INVITATION } from "./pages/Invitation";
+import Securite from "./pages/Securite";
 
 export default function App() {
   const [moi, setMoi] = useState<Moi | null>(null);
@@ -41,6 +42,7 @@ export default function App() {
         <Route path="/connexion" element={moi ? <Navigate to={apres} /> : <Auth mode="connexion" />} />
         <Route path="/inscription" element={moi ? <Navigate to={apres} /> : <Auth mode="inscription" />} />
         <Route path="/invitation/:jeton" element={<Invitation />} />
+        <Route path="/securite" element={<Securite />} />
         <Route path="/" element={moi ? <Maisons /> : <Navigate to="/connexion" />} />
         <Route path="/m/:mid/*" element={moi ? <EspaceMaison /> : <Navigate to="/connexion" />} />
         <Route path="*" element={<Navigate to="/" />} />

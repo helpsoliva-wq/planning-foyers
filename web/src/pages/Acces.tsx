@@ -4,6 +4,7 @@ import { api } from "../api";
 import { Alerte, Bouton, Carte, useToast } from "../components/ui";
 import { useMaison } from "../contexte";
 import { copier } from "../util";
+import { Link } from "react-router-dom";
 
 type Vue = {
   personnes: { id: number; nom: string; email: string; peut_regler: boolean; moi: boolean }[];
@@ -19,6 +20,8 @@ export default function Acces() {
   const [lien, setLien] = useState("");
   const [charge, setCharge] = useState(false);
   const base = `/maisons/${maison.id}`;
+  const [journal, setJournal] = useState<{ quand: string; email: string; evenement: string }[] | null>(null);
+  const MOTS: Record<string, string> = { connexion: "s'est connecté·e", refus: "mauvais mot de passe", bloque: "essai refusé : adresse bloquée 15 minutes", deconnexion: "s'est déconnecté·e", compte: "a créé son compte", inactif: "déconnecté·e après un long moment sans activité" };
   useEffect(() => { api.get<Vue>(`${base}/acces`).then(setV).catch(() => setV(null)); }, [base]);
   if (!v) return null;
   const local = ["localhost", "127.0.0.1"].includes(window.location.hostname);
@@ -67,6 +70,21 @@ export default function Acces() {
           </div>
         )}
         <div className="row"><Bouton icone={<Link2 size={15} />} chargement={charge} onClick={creer}>Créer un lien pour la personne qui fait le planning</Bouton></div>
+        <div className="row-wrap">
+          <Bouton onClick={async () => { try { setJournal(journal ? null : await api.get(`${base}/journal_acces`)); } catch (x) { toast((x as Error).message, true); } }}>{journal ? "Cacher le journal des connexions" : "Voir qui s'est connecté"}</Bouton>
+          <Link to="/securite" className="small">La sécurité de BDM</Link>
+        </div>
+        {journal && (journal.length === 0 ? <span className="muted small">Rien pour l'instant.</span> : (
+          <div className="col gap-4 small">
+            {journal.map((x, i) => (
+              <div key={i} className="row" style={{ gap: 10 }}>
+                <span className="muted" style={{ width: 150 }}>{new Date(x.quand).toLocaleString("fr-CH", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</span>
+                <span className="strong">{x.email}</span>
+                <span className={x.evenement === "refus" || x.evenement === "bloque" ? "" : "muted"} style={x.evenement === "refus" || x.evenement === "bloque" ? { color: "var(--danger, #dc2626)" } : undefined}>{MOTS[x.evenement] ?? x.evenement}</span>
+              </div>
+            ))}
+          </div>
+        ))}
       </div>
     </Carte>
   );

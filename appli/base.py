@@ -45,6 +45,17 @@ class Connexion(Base):
     essais: Mapped[int] = mapped_column(Integer, default=0)
     confirmee: Mapped[bool] = mapped_column(Boolean, default=False)
     expire_le: Mapped[dt.datetime] = mapped_column(DateTime)
+    vue_le: Mapped[Optional[dt.datetime]] = mapped_column(DateTime, nullable=True)   # dernière activité (déconnexion automatique)
+
+
+class JournalAcces(Base):
+    """Le journal des accès : qui s'est connecté, quand, et les essais refusés. Jamais de mot de passe ici."""
+    __tablename__ = "journal_acces"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    quand: Mapped[dt.datetime] = mapped_column(DateTime, default=maintenant, index=True)
+    email: Mapped[str] = mapped_column(String(200), index=True)
+    evenement: Mapped[str] = mapped_column(String(30))      # connexion | refus | bloque | deconnexion | compte | inactif
+    adresse: Mapped[str] = mapped_column(String(60), default="")
 
 
 class Maison(Base):
