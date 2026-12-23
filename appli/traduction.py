@@ -45,6 +45,7 @@ REGLAGES_DEFAUT: dict = {
     "mode_cout": "equilibre",
     "econome_fixe_plus": 16 * H,           # en mode économe : un fixe peut finir jusqu'à 16 h au-dessus de son dû
     "econome_solde_max": 24 * H,           # … tant que son avance cumulée ne dépasse pas 24 h
+    "econome_seuil_rendre": 8 * H,         # dès 8 h d'avance, le mois suivant sert à rendre : moins que le dû, pour de bon
     "econome_remplacant_plus": 36 * H,     # … et un remplaçant jusqu'à 36 h au-dessus de son volume habituel
     "depassement_volume_remplacant": 12 * H,   # un remplaçant peut dépasser son volume habituel de 12 h au plus
     "colloque": {"actif": False, "jour_semaine": 2, "postes": [], "sans": [],
@@ -224,11 +225,17 @@ def objectif(maison: Maison, m: Mois, p: Personne, plans: dict | None = None,
                               f"{hm(-correction, signe=True)} ce mois")
         cible = max(0, du - correction)
         plus = r["tolerance_haute"]
-        if econome:                              # plutôt qu'un intérim : quelques heures de plus, rendues ensuite
+        rendre = 0
+        if econome and solde >= r["econome_seuil_rendre"]:
+            # Un mois « on rend » : la personne a de l'avance, elle fait moins que son dû, et c'est une vraie limite.
+            # Sans cela le moteur, qui préfère toujours éviter l'intérim, ne rendrait jamais les heures.
+            rendre = min(solde, r["econome_fixe_plus"]) // 2
+            detail.append(f"Avance de {hm(solde)} : ce mois, au plus {hm(du - rendre)} pour en rendre {hm(rendre)}")
+        elif econome:                            # plutôt qu'un intérim : quelques heures de plus, rendues ensuite
             plus = max(plus, min(r["econome_fixe_plus"], max(0, r["econome_solde_max"] - solde)))
             if plus:
                 detail.append(f"Pour éviter l'intérim : jusqu'à {hm(plus)} de plus ce mois, rendues les mois suivants")
-        maximum = max(du, cible) + plus
+        maximum = (du - rendre) if rendre else max(du, cible) + plus
         cible = min(cible, maximum)
         marge = pref.get("marge")                    # P7 : [x, y] heures sous l'objectif
         if marge:
