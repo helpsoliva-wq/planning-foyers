@@ -43,7 +43,7 @@ export default function Accueil() {
       : `${r.nom} : tout est en règle${r.interim ? `, ${r.interim} case${r.interim > 1 ? "s" : ""} à commander en intérim` : ""}.`;
   const autres = [
     { k: "besoin", i: CalendarPlus, t: "Plus ou moins de monde un jour", d: "Dates des parents, sortie, résident en famille." },
-    { k: "presence", i: UserRoundCheck, t: "Quelqu'un doit être là", d: "Un rendez-vous, un colloque : la bonne personne ce jour-là." },
+    { k: "rdv", i: UserRoundCheck, t: "Rendez-vous", d: "Un résident a un rendez-vous : le bon accompagnant ce jour-là." },
     { k: "echange", i: ArrowLeftRight, t: "Échanger deux personnes", d: "Deux personnes échangent un jour." },
   ];
 

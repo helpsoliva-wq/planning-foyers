@@ -441,10 +441,24 @@ class Traducteur:
             if self.js(d) != int(c["jour_semaine"]) or d in self.feries or d in self.sans_colloque:
                 continue
             qui = [q["id"] for q in personnes if q["statut"] == "fixe" and d not in q["absences"]
-                   and any(x in q["postes"] for x in postes)]
+                   and any(x in q["postes"] for x in postes) and not self._deja_au_bout(q, d)]
             if qui:
                 sortie.append({"jour": d, "postes": postes, "personnes": qui})
         return sortie
+
+    @staticmethod
+    def _deja_au_bout(q: dict, d: int) -> bool:
+        """
+        Un colloque le 1er du mois : la personne qui finit le mois d'avant sur son maximum de jours à la suite
+        ne peut pas y être sans faute. Elle en est dispensée, sinon tout le mois serait impossible.
+        """
+        if d != 1:
+            return False
+        faits = {x["j"] for x in (q.get("avant") or {}).get("jours", [])}
+        suite = 0
+        while -suite in faits:
+            suite += 1
+        return suite >= int(q.get("max_affilee") or 99)
 
     def _reserves(self) -> list[dict]:
         sortie = []

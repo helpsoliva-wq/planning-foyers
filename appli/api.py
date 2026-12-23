@@ -491,7 +491,8 @@ def changer_saisies(mid: int, an: int, mo: int, d: dict = Body(...), u: Utilisat
                 if k in v:
                     cur[k] = sorted({_entier(j) for j in v[k] if 1 <= _entier(j) <= nd})
             if "requis" in v:
-                cur["requis"] = [{"jour": _entier(r["jour"]), "postes": [_entier(p) for p in r.get("postes", [])]}
+                cur["requis"] = [{"jour": _entier(r["jour"]), "postes": [_entier(p) for p in r.get("postes", [])],
+                                  **({"rdv": True} if r.get("rdv") else {})}
                                  for r in v["requis"] if 1 <= _entier(r.get("jour")) <= nd]
             for k in ("solde", "heures_annee"):
                 if k in v:
@@ -814,6 +815,28 @@ def proposer(mid: int, an: int, mo: int, d: dict = Body(...), u: Utilisateur = D
         return service.proposer(s2, s2.get(Maison, mid), s2.get(Mois, x.id), genre, donnees)
 
     return {"travail": travaux.lancer(m.id, x.id, "proposer", 12, faire)}
+
+
+@app.post("/api/maisons/{mid}/mois/{an}/{mo}/rdv")
+def poser_rdv(mid: int, an: int, mo: int, d: dict = Body(...), u: Utilisateur = Depends(utilisateur),
+              s: Session = Depends(db)):
+    """Un rendez-vous posé AVANT que le mois soit fait : le planning en tiendra compte quand il sera généré."""
+    m = maison_de(s, u, mid)
+    x = mois_de(s, m, an, mo)
+    if x.plan:
+        raise service.ErreurMetier("Ce mois a déjà un planning : passez par « Rendez-vous » pour voir les solutions.")
+    avant = service.instantane(x)
+    libelle, _ = service.appliquer_modification(service.traducteur(s, m, x), x, "rdv", d)
+    service.noter(s, x, u.email, libelle, avant)
+    s.commit()
+    return service.etat(s, m, x)
+
+
+@app.delete("/api/maisons/{mid}/mois/{an}/{mo}/rdv")
+def enlever_rdv(mid: int, an: int, mo: int, jour: int, poste: int, u: Utilisateur = Depends(utilisateur),
+                s: Session = Depends(db)):
+    m = maison_de(s, u, mid)
+    return service.retirer_rendez_vous(s, m, mois_de(s, m, an, mo), u.email, jour, poste)
 
 
 @app.post("/api/maisons/{mid}/mois/{an}/{mo}/appliquer")

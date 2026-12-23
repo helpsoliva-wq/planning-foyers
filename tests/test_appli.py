@@ -577,3 +577,40 @@ def test_colloque_seulement_les_jours_choisis(client):
     jours = sorted({c["jour"] for c in e["cases"] if c.get("poste") == ids["Col"]})
     assert jours and set(jours) <= {3, 17, 31}, jours           # mercredis de mars 2027 : 3, 10, 17, 24, 31
     assert not e["fautes"], e["fautes"]
+
+
+def test_rendez_vous(client, maison):
+    """Un rendez-vous : l'accompagnement est tenu ce jour-là par une des personnes choisies, sans aucun motif."""
+    mid = maison["id"]
+    base = f"/api/maisons/{mid}/mois/2027/2"
+    e = client.get(base).json()
+    ab = next(p["id"] for p in maison["postes"] if p["symbole"] == "AB")
+    peuvent = [p["id"] for p in maison["personnes"] if ab in p["postes"]]
+    jour, tenu = next((c["jour"], c["personne"]) for c in e["cases"] if c.get("poste") == ab and c["jour"] > 8)
+    absents = {l["id"] for l in e["lignes"] if jour in l.get("absences", [])}
+    choix = [i for i in peuvent if i != tenu and i not in absents][:2]
+    t = attendre(client, client.post(f"{base}/proposer", json={"genre": "rdv", "donnees": {
+        "jours": [jour], "poste": ab, "personnes": choix, "heure": "11:00"}}).json()["travail"])
+    assert t["etat"] == "fini", t
+    assert t["resultat"]["solutions"], "aucune solution pour le rendez-vous"
+    assert "Rendez-vous" in t["resultat"]["titre"] and "11 h" in t["resultat"]["titre"]
+    e = client.post(f"{base}/appliquer", json={"travail": t["id"], "rang": 1}).json()
+    sur = [c["personne"] for c in e["cases"] if c["jour"] == jour and c.get("poste") == ab]
+    assert sur and sur[0] in choix
+    rdv = [r for r in e["rendez_vous"] if r["jour"] == jour]
+    assert rdv and rdv[0]["ok"] and rdv[0]["heure"] == "11:00" and len(rdv[0]["personnes"]) == 2
+    assert not e["fautes"], e["fautes"]
+    e = client.delete(f"{base}/rdv", params={"jour": jour, "poste": ab}).json()
+    assert not [r for r in e["rendez_vous"] if r["jour"] == jour]
+    # Avant que le mois soit fait : le rendez-vous est gardé pour la génération.
+    e = client.post(f"/api/maisons/{mid}/mois/2027/11/rdv", json={"jours": [9], "poste": ab, "personnes": choix, "tous": True}).json()
+    assert e["rendez_vous"][0]["tous"] and not e["rendez_vous"][0]["ok"]
+
+
+def test_colloque_le_premier_du_mois_ne_bloque_pas():
+    """Qui finit le mois d'avant sur son maximum de jours à la suite est dispensé du colloque du 1er."""
+    from appli.traduction import Traducteur
+    au_bout = {"max_affilee": 3, "avant": {"jours": [{"j": -2}, {"j": -1}, {"j": 0}]}}
+    assert Traducteur._deja_au_bout(au_bout, 1) and not Traducteur._deja_au_bout(au_bout, 2)
+    assert not Traducteur._deja_au_bout({"max_affilee": 3, "avant": {"jours": [{"j": -3}, {"j": -1}, {"j": 0}]}}, 1)
+    assert not Traducteur._deja_au_bout({"max_affilee": 3}, 1)

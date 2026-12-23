@@ -85,3 +85,13 @@ Dans « Règles et réglages », la question du colloque montre les 12 mois à v
 On touche une date pour l'enlever ou la remettre (`reglages.colloque.sans_dates`, dates AAAA-MM-JJ). Un jour enlevé :
 aucune présence exigée, et le poste qui n'existe que pour le colloque (journée courte, besoin seulement ce jour de la
 semaine) vaut 0 ce jour-là. Un mois déjà fait ne change pas tout seul : il faut le refaire.
+
+## Les rendez-vous
+
+Bouton « Rendez-vous » (planning du mois, mois fait ou non). On donne le jour, l'heure (facultative), l'accompagnement
+et une ou plusieurs personnes qui peuvent accompagner ; « une seule suffit » ou « toutes doivent être là ». Jamais de
+motif. Mois déjà fait : `proposer` genre `rdv` (3 solutions). Mois pas encore fait : `POST …/rdv`, gardé pour la
+génération. Stocké comme une exception `reserve` marquée `rdv` (plus un `requis` par personne si toutes). La bande
+« Rendez-vous du mois » au-dessus de la grille dit qui y est ; la croix l'enlève (`DELETE …/rdv`).
+
+Un colloque le 1er du mois : la personne qui finit le mois d'avant sur son maximum de jours à la suite en est dispensée.

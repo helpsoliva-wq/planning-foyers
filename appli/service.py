@@ -115,7 +115,7 @@ def etat(s: Session, maison: Maison, m: Mois) -> dict:
             "objectif_detail": o.detail, "weekends": c.get("weekends", 0), "jours": c.get("jours", 0),
             "semaines": c.get("minutes_semaine", {}),
             "vacances": sa.get("vacances", []), "absences": sa.get("absences", []), "arrets": sa.get("arrets", []),
-            "requis": sa.get("requis", []), "remarques": p.remarques,
+            "requis": sa.get("requis", []), "remarques": p.remarques, "postes": list(p.postes or []),
         }
         if p.statut == "fixe":
             ligne["ecart"] = prevu - (o.du or 0)
@@ -152,11 +152,51 @@ def etat(s: Session, maison: Maison, m: Mois) -> dict:
         "verrous": m.verrous or [],
         "manques": manques,
         "exceptions": m.exceptions or [],
+        "rendez_vous": rendez_vous(t, m, plan_db),
         "fautes": fautes,
         "alertes": alertes,
         "mesures": res.get("mesures", {}),
         "mail_interim": mail_interim(t, manques),
     }
+
+
+def rendez_vous(t: Traducteur, m: Mois, plan_db: dict) -> list[dict]:
+    """Les rendez-vous du mois, pour la bande au-dessus de la grille : jour, heure, poste, qui peut, qui y est."""
+    sortie = []
+    for e in sorted((x for x in (m.exceptions or []) if x.get("rdv")), key=lambda x: (x["jour"], x.get("heure", ""))):
+        po = next((x for x in t.postes if x.id == e["poste"]), None)
+        if po is None:
+            continue
+        qui = [x for x in t.personnes if x.id in (e.get("personnes") or [])]
+        la = {c["personne"] for c in plan_db["cases"] if c["jour"] == e["jour"]}
+        sur = {c["personne"] for c in plan_db["cases"] if c["jour"] == e["jour"] and c.get("poste") == po.id}
+        presents = [x.prenom for x in qui if x.id in (la if e.get("tous") else sur)]
+        ok = len(presents) == len(qui) and any(x.id in sur for x in qui) if e.get("tous") else bool(presents)
+        sortie.append({"jour": e["jour"], "heure": e.get("heure", ""), "poste": po.id, "symbole": po.symbole,
+                       "couleur": po.couleur, "personnes": [x.prenom for x in qui], "tous": bool(e.get("tous")),
+                       "presents": presents, "ok": ok})
+    return sortie
+
+
+def retirer_rendez_vous(s: Session, maison: Maison, m: Mois, qui: str, jour: int, poste_id: int) -> dict:
+    """Enlève un rendez-vous : le planning ne bouge pas, seule l'obligation disparaît."""
+    avant = instantane(m)
+    trouve = [e for e in (m.exceptions or []) if e.get("rdv") and e["jour"] == jour and e["poste"] == poste_id]
+    if not trouve:
+        raise ErreurMetier("Ce rendez-vous n'existe plus.")
+    m.exceptions = [e for e in (m.exceptions or []) if e not in trouve]
+    saisies = {}
+    for k, sa in (m.saisies or {}).items():
+        sa = dict(sa)
+        if "requis" in sa:
+            sa["requis"] = [r for r in sa["requis"] if not (r.get("rdv") and int(r["jour"]) == jour)]
+        saisies[k] = sa
+    m.saisies = saisies
+    t = traducteur(s, maison, m)
+    po = next((x for x in t.postes if x.id == poste_id), None)
+    noter(s, m, qui, f"Rendez-vous enlevé : {po.symbole if po else ''}, {Phrases(t).date(jour)}", avant)
+    s.commit()
+    return etat(s, maison, m)
 
 
 def date_limite(m: Mois, delai: int) -> dt.date:
@@ -465,6 +505,35 @@ def appliquer_modification(t: Traducteur, m: Mois, genre: str, d: dict) -> tuple
                                                                  and e["jour"] == jour)]
         m.exceptions.append({"genre": "reserve", "poste": poste_id, "jour": jour})
         return f"Présence requise : une personne de référence de {po.symbole}, {ph.date(jour)}", {jour}
+    if genre == "rdv":
+        # Un rendez-vous : ce jour-là, l'accompagnement est tenu par une des personnes choisies (ou elles sont toutes là).
+        # Jamais de motif : seulement le jour, l'heure, le poste et les personnes.
+        jour = jours[0]
+        poste_id = int(d["poste"])
+        po = next(x for x in t.postes if x.id == poste_id)
+        qui = [x for x in t.personnes if x.id in {int(i) for i in d.get("personnes", [])}]
+        if not qui:
+            raise ErreurMetier("Choisissez au moins une personne qui peut accompagner.")
+        pas = [x.prenom for x in qui if poste_id not in (x.postes or [])]
+        if pas:
+            raise ErreurMetier(f"{', '.join(pas)} ne fait pas le poste {po.symbole}. Cochez-le dans sa fiche, ou choisissez quelqu'un d'autre.")
+        tous = bool(d.get("tous")) and len(qui) > 1
+        heure = str(d.get("heure") or "")[:5]
+        heure = heure if len(heure) == 5 and heure[2] == ":" and heure.replace(":", "").isdigit() else ""
+        m.exceptions = [e for e in (m.exceptions or []) if not (e.get("genre") == "reserve" and e["poste"] == poste_id
+                                                                 and e["jour"] == jour)]
+        m.exceptions.append({"genre": "reserve", "poste": poste_id, "jour": jour, "personnes": [x.id for x in qui],
+                             "rdv": True, "tous": tous, "heure": heure})
+        if tous:
+            saisies = dict(m.saisies or {})
+            for x in qui:
+                sa = dict(saisies.get(str(x.id), {}))
+                if not any(int(r["jour"]) == jour for r in sa.get("requis", [])):
+                    sa["requis"] = list(sa.get("requis", [])) + [{"jour": jour, "postes": [], "rdv": True}]
+                saisies[str(x.id)] = sa
+            m.saisies = saisies
+        noms = (" et " if tous else " ou ").join(x.prenom for x in qui)
+        return f"Rendez-vous : {po.symbole}, {ph.date(jour)}{', ' + (heure[:2].lstrip('0') or '0') + ' h' + ('' if heure[3:] == '00' else ' ' + heure[3:]) if heure else ''}, avec {noms}", {jour}
     raise ErreurMetier("Modification inconnue.")
 
 

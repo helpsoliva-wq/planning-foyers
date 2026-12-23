@@ -162,6 +162,7 @@ export default function Planning() {
           {e.mois.a_un_plan && <Bouton icone={<FileSpreadsheet size={15} />} onClick={() => setVue("tipee")}>Vue tipee</Bouton>}
           {nbInterim > 0 && <Bouton icone={<Mail size={15} />} onClick={() => setVue("mail")}>Mail d'intérim</Bouton>}
           <Bouton icone={<Palmtree size={15} />} onClick={() => setVacances(true)}>Poser des vacances</Bouton>
+          {!e.mois.a_un_plan && <Bouton icone={<UserRoundCheck size={15} />} onClick={() => setModif("rdv")}>Rendez-vous</Bouton>}
           <Bouton variante={e.mois.a_un_plan ? undefined : "primary"} icone={e.mois.a_un_plan ? <RotateCcw size={15} /> : <Sparkles size={15} />} onClick={() => generer()} chargement={!!gen}>
             {e.mois.a_un_plan ? "Recalculer" : "Générer le planning"}
           </Bouton>
@@ -173,7 +174,7 @@ export default function Planning() {
         <div className="barre-outils">
           <Bouton icone={<UserMinus size={15} />} onClick={() => setModif("absent")}>Quelqu'un est absent</Bouton>
           <Bouton icone={<CalendarPlus size={15} />} onClick={() => setModif("besoin")}>Plus ou moins de monde un jour</Bouton>
-          <Bouton icone={<UserRoundCheck size={15} />} onClick={() => setModif("presence")}>Quelqu'un doit être là</Bouton>
+          <Bouton icone={<UserRoundCheck size={15} />} onClick={() => setModif("rdv")}>Rendez-vous</Bouton>
           <Bouton icone={<ArrowLeftRight size={15} />} onClick={() => setModif("echange")}>Échanger deux personnes</Bouton>
           <div className="grow" />
           <span className="muted small">{e.mois.etat !== "valide" && joursAvant >= 0 ? `À communiquer d'ici le ${limite.toLocaleDateString("fr-CH", { day: "numeric", month: "long" })} (dans ${joursAvant} jour${joursAvant > 1 ? "s" : ""})` : ""}</span>
@@ -222,6 +223,21 @@ export default function Planning() {
           </select>
           <Bouton taille="sm" icone={<Copy size={13} />} onClick={() => setConfirmeCopie(true)}>sur tout le mois…</Bouton>
           <Bouton taille="sm" variante="ghost" onClick={() => { setALaMain(false); setPinceau(null); }}>Fermer</Bouton>
+        </div>
+      )}
+      {onglet === "grille" && e.rendez_vous.length > 0 && (
+        <div className="row-wrap" style={{ gap: 6, marginBottom: 10 }}>
+          <span className="small strong">Rendez-vous du mois</span>
+          {e.rendez_vous.map((r) => (
+            <span key={`${r.jour}-${r.poste}`} className="chip" style={{ cursor: "default", height: "auto", padding: "4px 8px", borderColor: r.ok || !e.mois.a_un_plan ? undefined : "var(--danger, #dc2626)" }}
+              title={r.tous ? "Toutes ces personnes doivent être là" : "Une de ces personnes doit tenir le poste"}>
+              <span style={{ width: 9, height: 9, borderRadius: 3, background: r.couleur || "var(--primary)" }} />
+              {e.jours[r.jour - 1]?.court ?? ""} {r.jour}{r.heure ? ` · ${Number(r.heure.slice(0, 2))} h${r.heure.slice(3) === "00" ? "" : " " + r.heure.slice(3)}` : ""} · {r.symbole} · {r.personnes.join(r.tous ? " et " : " ou ")}
+              {e.mois.a_un_plan && <span className="muted">{r.ok ? ` · ${r.presents.join(", ")} y est` : " · personne pour l'instant"}</span>}
+              <button type="button" title="Enlever ce rendez-vous" onClick={async () => { try { setE(await api.del<EtatMois>(`${base}/rdv?jour=${r.jour}&poste=${r.poste}`)); } catch (x) { toast((x as Error).message, true); } }}
+                style={{ border: 0, background: "none", cursor: "pointer", color: "var(--ink-3)", padding: "0 0 0 4px" }}>×</button>
+            </span>
+          ))}
         </div>
       )}
       {onglet === "grille" && (
