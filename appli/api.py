@@ -912,6 +912,32 @@ def poser_rdv(mid: int, an: int, mo: int, d: dict = Body(...), u: Utilisateur = 
     return service.etat(s, m, x)
 
 
+@app.post("/api/maisons/{mid}/mois/{an}/{mo}/colloque_resident")
+def poser_colloque_resident(mid: int, an: int, mo: int, d: dict = Body(...), u: Utilisateur = Depends(utilisateur),
+                            s: Session = Depends(db)):
+    """
+    Un colloque pour un résident, à la façon des équipes : quelques heures, souvent l'après-midi. Le planning ne bouge
+    pas : y viennent ceux de son équipe qui travaillent ce jour-là. BDM le note et le montre, c'est tout.
+    """
+    m = maison_de(s, u, mid)
+    x = mois_de(s, m, an, mo)
+    po = next((q for q in m.postes if q.id == _entier(d.get("poste"))), None)
+    jour = _entier(d.get("jour"))
+    if po is None:
+        raise service.ErreurMetier("Choisissez l'accompagnement du résident.")
+    if not 1 <= jour <= calendar.monthrange(an, mo)[1]:
+        raise service.ErreurMetier("Choisissez le jour.")
+    heure = str(d.get("heure") or "")[:5]
+    heure = heure if len(heure) == 5 and heure[2] == ":" and heure.replace(":", "").isdigit() else ""
+    avant = service.instantane(x)
+    x.exceptions = [e for e in (x.exceptions or []) if not (e.get("rdv") and e.get("poste") == po.id and e.get("jour") == jour)]
+    x.exceptions = x.exceptions + [{"genre": "note", "rdv": True, "sorte": "colloque", "leger": True, "poste": po.id,
+                                    "jour": jour, "heure": heure}]
+    service.noter(s, x, u.email, f"Colloque pour le résident de {po.symbole} le {jour}", avant)
+    s.commit()
+    return service.etat(s, m, x)
+
+
 @app.post("/api/maisons/{mid}/mois/{an}/{mo}/observation")
 def poser_observation(mid: int, an: int, mo: int, d: dict = Body(...), u: Utilisateur = Depends(utilisateur),
                       s: Session = Depends(db)):

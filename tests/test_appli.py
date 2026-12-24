@@ -728,3 +728,17 @@ def test_absences_et_mail_du_besoin(client, maison):
     assert "est absent(e)" in mail["texte"] and "malad" not in mail["texte"].lower()
     v = client.get(f"/api/maisons/{mid}/absences/2027").json()
     assert v["totaux"][1] >= 1 and any(p["id"] == c["personne"] and p["mois"][1] >= 1 for p in v["personnes"])
+
+
+def test_colloque_resident_ne_bouge_rien(client, maison):
+    """Le colloque d'un résident se note sans toucher au planning : y viennent ceux de son équipe qui travaillent ce jour-là."""
+    base = f"/api/maisons/{maison['id']}/mois/2027/2"
+    ab = next(p["id"] for p in maison["postes"] if p["symbole"] == "AB")
+    avant = client.get(base).json()
+    e = client.post(f"{base}/colloque_resident", json={"poste": ab, "jour": 24, "heure": "14:00"}).json()
+    assert e["cases"] == avant["cases"] and e["fautes"] == avant["fautes"]
+    r = next(x for x in e["rendez_vous"] if x.get("leger"))
+    la = {c["personne"] for c in e["cases"] if c["jour"] == 24}
+    assert r["jour"] == 24 and r["heure"] == "14:00" and set(r["accompagnent"]) == set(r["personnes_ids"]) & la
+    e = client.delete(f"{base}/rdv?jour=24&poste={ab}").json()
+    assert not [x for x in e["rendez_vous"] if x.get("leger")]

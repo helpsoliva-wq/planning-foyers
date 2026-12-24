@@ -249,10 +249,11 @@ export default function Planning() {
           <span className="small strong">Rendez-vous et colloques du mois</span>
           {e.rendez_vous.map((r) => (
             <span key={`${r.jour}-${r.poste}`} className="chip" style={{ cursor: "default", height: "auto", padding: "4px 8px", borderColor: r.ok || !e.mois.a_un_plan ? undefined : "var(--danger, #dc2626)" }}
-              title={r.tous ? "Toutes ces personnes doivent être là" : "Une de ces personnes doit tenir le poste"}>
+              title={r.leger ? "Le planning ne bouge pas : viennent ceux de l'équipe qui travaillent ce jour-là" : r.tous ? "Toutes ces personnes doivent être là" : "Une de ces personnes doit tenir le poste"}>
               <span style={{ width: 9, height: 9, borderRadius: 3, background: r.couleur || "var(--primary)" }} />
-              {r.sorte === "colloque" ? "Colloque · " : ""}{e.jours[r.jour - 1]?.court ?? ""} {r.jour}{r.heure ? ` · ${Number(r.heure.slice(0, 2))} h${r.heure.slice(3) === "00" ? "" : " " + r.heure.slice(3)}` : ""} · {r.symbole} · {r.personnes.join(r.tous ? " et " : " ou ")}
-              {e.mois.a_un_plan && <span className="muted">{r.ok ? ` · ${r.presents.join(", ")} y est` : " · personne pour l'instant"}</span>}
+              {r.sorte === "colloque" ? "Colloque · " : ""}{e.jours[r.jour - 1]?.court ?? ""} {r.jour}{r.heure ? ` · ${Number(r.heure.slice(0, 2))} h${r.heure.slice(3) === "00" ? "" : " " + r.heure.slice(3)}` : ""} · {r.symbole}{r.leger ? "" : ` · ${r.personnes.join(r.tous ? " et " : " ou ")}`}
+              {e.mois.a_un_plan && r.leger && <span className="muted"> · {r.presents.length} sur {r.personnes.length} seront là{r.presents.length ? ` (${r.presents.join(", ")})` : ""}{(r.relais ?? []).length ? ` · reprend l'accompagnement : ${r.relais!.join(" ou ")}` : " · personne de libre pour reprendre l'accompagnement"}</span>}
+              {e.mois.a_un_plan && !r.leger && <span className="muted">{r.ok ? ` · ${r.presents.join(", ")} y est` : " · personne pour l'instant"}</span>}
               <button type="button" title="Enlever ce rendez-vous" onClick={async () => { try { setE(await api.del<EtatMois>(`${base}/rdv?jour=${r.jour}&poste=${r.poste}`)); } catch (x) { toast((x as Error).message, true); } }}
                 style={{ border: 0, background: "none", cursor: "pointer", color: "var(--ink-3)", padding: "0 0 0 4px" }}>×</button>
             </span>

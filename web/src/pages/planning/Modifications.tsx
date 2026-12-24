@@ -97,6 +97,15 @@ export default function Modification({ genre, e, base, onFermer, onEtat }: { gen
       } catch (x) { setErreur((x as Error).message); }
       return;
     }
+    if (genre === "rdv" && sorte === "colloque") {
+      if (poste === "") { setErreur("Choisissez l'accompagnement du résident."); return; }
+      try {
+        onEtat(await api.post<EtatMois>(`${base}/colloque_resident`, { poste, jour: jours[0], heure: heureRdv }));
+        toast("Colloque noté. Le planning n'a pas bougé.");
+        onFermer();
+      } catch (x) { setErreur((x as Error).message); }
+      return;
+    }
     if (genre === "rdv") {
       if (poste === "") { setErreur("Choisissez l'accompagnement."); return; }
       if (!accomp.length) { setErreur("Choisissez au moins une personne qui peut accompagner."); return; }
@@ -160,7 +169,7 @@ export default function Modification({ genre, e, base, onFermer, onEtat }: { gen
   // Colloque pour un résident : les jours où le plus de personnes de son équipe travaillent déjà.
   const meilleurs = genre === "rdv" && sorte === "colloque" && poste !== "" && e.mois.a_un_plan
     ? e.jours.map((j) => ({ jour: j.jour, ids: candidats.filter((l) => e.cases.some((x) => x.personne === l.id && x.jour === j.jour)).map((l) => l.id) }))
-        .filter((x) => x.ids.length > 1).sort((a, b) => b.ids.length - a.ids.length || a.jour - b.jour).slice(0, 5)
+        .filter((x) => x.ids.length > 0).sort((a, b) => b.ids.length - a.ids.length || a.jour - b.jour).slice(0, 5)
     : [];
   const dejaBon = genre === "rdv" && !!jourRdv && accomp.some((i) => e.cases.some((x) => x.personne === i && x.jour === jourRdv && x.poste === poste)) && !(tous && accomp.length > 1);
 
@@ -176,7 +185,7 @@ export default function Modification({ genre, e, base, onFermer, onEtat }: { gen
 
   return (
     <Modale titre={titres[genre]} sous={sous[genre]} onFermer={onFermer} large={!!prop}
-      pied={prop ? <Bouton onClick={() => setProp(null)}>Changer la demande</Bouton> : <><Bouton onClick={onFermer}>Annuler</Bouton><Bouton variante="primary" chargement={!!calcul} onClick={chercher}>{genre === "echange" ? "Échanger" : genre === "rdv" && sorte === "observation" ? "Ajouter au planning" : genre === "rdv" && !e.mois.a_un_plan ? "Enregistrer le rendez-vous" : genre === "rdv" && dejaBon ? "Enregistrer (rien ne bouge)" : "Chercher 3 solutions"}</Bouton></>}>
+      pied={prop ? <Bouton onClick={() => setProp(null)}>Changer la demande</Bouton> : <><Bouton onClick={onFermer}>Annuler</Bouton><Bouton variante="primary" chargement={!!calcul} onClick={chercher}>{genre === "echange" ? "Échanger" : genre === "rdv" && sorte === "observation" ? "Ajouter au planning" : genre === "rdv" && sorte === "colloque" ? "Noter le colloque" : genre === "rdv" && !e.mois.a_un_plan ? "Enregistrer le rendez-vous" : genre === "rdv" && dejaBon ? "Enregistrer (rien ne bouge)" : "Chercher 3 solutions"}</Bouton></>}>
       {calcul ? (
         <div className="vide"><Loader2 className="spin" size={22} /><div className="mt-8">Le moteur cherche les meilleures réparations, en changeant le moins de cases possible…</div><div className="mt-12" style={{ maxWidth: 320, margin: "12px auto 0" }}><Barre fraction={calcul.fraction} /></div></div>
       ) : prop ? (
@@ -239,7 +248,7 @@ export default function Modification({ genre, e, base, onFermer, onEtat }: { gen
                 <Champ label="C'est quoi ?">
                   <div className="seg" style={{ alignSelf: "flex-start" }}>
                     <button type="button" className={sorte === "rdv" ? "on" : ""} onClick={() => setSorte("rdv")}>Un rendez-vous</button>
-                    <button type="button" className={sorte === "colloque" ? "on" : ""} onClick={() => setSorte("colloque")}>Un colloque pour un résident</button>
+                    <button type="button" className={sorte === "colloque" ? "on" : ""} onClick={() => { setSorte("colloque"); if (!heureRdv) setHeureRdv("14:00"); }}>Un colloque pour un résident</button>
                     <button type="button" className={sorte === "observation" ? "on" : ""} onClick={() => setSorte("observation")}>Une journée d'observation</button>
                   </div>
                 </Champ>
@@ -257,7 +266,17 @@ export default function Modification({ genre, e, base, onFermer, onEtat }: { gen
                 <Champ label="À quelle heure ? (facultatif)">
                   <input className="input" type="time" value={heureRdv} onChange={(x) => setHeureRdv(x.target.value)} style={{ maxWidth: 140 }} />
                 </Champ>
-                {poste !== "" && sorte !== "observation" && (
+                {poste !== "" && sorte === "colloque" && (
+                  <Champ label="Qui sera là ?" aide="Le planning ne bouge pas. Viennent ceux de l'équipe du résident qui travaillent ce jour-là. Pendant le colloque, une personne libre reprend l'accompagnement.">
+                    {!jourRdv ? <span className="muted small">Choisissez un jour à droite : BDM vous propose ceux où le plus de monde est là.</span> : (
+                      <div className="col gap-8">
+                        <div className="small"><span className="strong">Seront là ({candidats.filter((l) => travaille(l)).length} sur {candidats.length}) : </span>{candidats.filter((l) => travaille(l)).map((l) => l.prenom).join(", ") || "personne"}</div>
+                        {candidats.some((l) => !travaille(l)) && <div className="small muted"><span className="strong">Ne travaillent pas ce jour-là : </span>{candidats.filter((l) => !travaille(l)).map((l) => `${l.prenom}${pasLa(l) ? ` (${situation(l)})` : ""}`).join(", ")}</div>}
+                      </div>
+                    )}
+                  </Champ>
+                )}
+                {poste !== "" && sorte === "rdv" && (
                   <Champ label="Qui peut accompagner ?" aide="Vous pouvez en choisir plusieurs. BDM vous dit ce que chacun fait déjà ce jour-là.">
                     <div className="col gap-4">
                       {!jourRdv && candidats.length > 0 && <span className="muted small">Choisissez d'abord le jour, à droite : BDM vous montre qui travaille ce jour-là.</span>}
@@ -285,7 +304,7 @@ export default function Modification({ genre, e, base, onFermer, onEtat }: { gen
                     </div>
                   </Champ>
                 )}
-                {accomp.length > 1 && (
+                {accomp.length > 1 && sorte === "rdv" && (
                   <Champ label="Il en faut combien ?">
                     <div className="seg" style={{ alignSelf: "flex-start" }}>
                       <button type="button" className={!tous ? "on" : ""} onClick={() => setTous(false)}>Une seule suffit</button>
@@ -293,7 +312,7 @@ export default function Modification({ genre, e, base, onFermer, onEtat }: { gen
                     </div>
                   </Champ>
                 )}
-                {dejaBon && <Alerte type="ok">C'est déjà bon : une des personnes choisies est sur ce poste ce jour-là. BDM garde le rendez-vous en mémoire.</Alerte>}
+                {dejaBon && sorte === "rdv" && <Alerte type="ok">C'est déjà bon : une des personnes choisies est sur ce poste ce jour-là. BDM garde le rendez-vous en mémoire.</Alerte>}
               </>
             )}
             {erreur && <Alerte type="danger">{erreur}</Alerte>}
@@ -306,12 +325,12 @@ export default function Modification({ genre, e, base, onFermer, onEtat }: { gen
                 <div className="row-wrap" style={{ gap: 6 }}>
                   {meilleurs.map((x) => (
                     <button key={x.jour} type="button" className="chip" style={jours[0] === x.jour ? { background: "var(--primary)", color: "#fff", borderColor: "var(--primary)" } : undefined}
-                      onClick={() => { setJours([x.jour]); setAccomp(x.ids); setTous(x.ids.length > 1); }}>
+                      onClick={() => setJours([x.jour])}>
                       {e.jours[x.jour - 1]?.court} {x.jour} · {x.ids.length} sur {candidats.length}
                     </button>
                   ))}
                 </div>
-                <div className="tiny muted">Cliquez un jour : BDM coche ceux qui travaillent déjà ce jour-là.</div>
+                <div className="tiny muted">Cliquez un jour pour le choisir.</div>
               </div>
             )}
           </Champ>

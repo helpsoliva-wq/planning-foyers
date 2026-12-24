@@ -217,8 +217,24 @@ def rendez_vous(t: Traducteur, m: Mois, plan_db: dict) -> list[dict]:
         po = next((x for x in t.postes if x.id == e["poste"]), None)
         if po is None:
             continue
-        qui = [x for x in t.personnes if x.id in (e.get("personnes") or [])]
         la = {c["personne"] for c in plan_db["cases"] if c["jour"] == e["jour"]}
+        if e.get("leger"):
+            # Colloque d'un résident, à la façon des équipes : quelques heures, personne n'est déplacé. Y viennent ceux
+            # de son équipe qui travaillent ce jour-là ; une personne « libre » (journée courte) reprend l'accompagnement.
+            equipe = [x for x in t.personnes if po.id in (x.postes or [])]
+            relais_postes = {q.id: q.symbole for q in t.postes if q.type == "court" and q.remplace is True}
+            relais = [f"{next(x.prenom for x in t.personnes if x.id == c['personne'])} ({relais_postes[c['poste']]})"
+                      for c in plan_db["cases"] if c["jour"] == e["jour"] and c.get("poste") in relais_postes
+                      and any(x.id == c["personne"] for x in t.personnes)]
+            sortie.append({"jour": e["jour"], "heure": e.get("heure", ""), "poste": po.id, "symbole": po.symbole,
+                           "couleur": po.couleur, "personnes": [x.prenom for x in equipe], "tous": False,
+                           "sorte": "colloque", "leger": True, "personnes_ids": [x.id for x in equipe],
+                           "accompagnent": [x.id for x in equipe if x.id in la],
+                           "presents": [x.prenom for x in equipe if x.id in la],
+                           "absents": [x.prenom for x in equipe if x.id not in la], "relais": relais,
+                           "ok": any(x.id in la for x in equipe)})
+            continue
+        qui = [x for x in t.personnes if x.id in (e.get("personnes") or [])]
         sur = {c["personne"] for c in plan_db["cases"] if c["jour"] == e["jour"] and c.get("poste") == po.id}
         presents = [x.prenom for x in qui if x.id in (la if e.get("tous") else sur)]
         ok = len(presents) == len(qui) and any(x.id in sur for x in qui) if e.get("tous") else bool(presents)
