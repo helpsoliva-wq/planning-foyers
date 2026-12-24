@@ -72,13 +72,15 @@ export default function Grille({ e, selection, onChoisir, maisonNom }: { e: Etat
                         const po = c?.poste != null ? postes.get(c.poste) : undefined;
                         const sel = selection?.type === "case" && selection.personne === l.id && selection.jour === j.jour;
                         const fs = fautes.get(k);
-                        const titre = [c ? `${po?.symbole ?? "Horaire spécial"} · ${hm(c.compte)}` : vac.has(j.jour) ? "Vacances" : abs.has(j.jour) ? "Absent" : "Libre", ...(fs ?? [])].join("\n");
+                        const rdvs = c ? e.rendez_vous.filter((r) => r.jour === j.jour && r.accompagnent.includes(l.id)) : [];
+                        const titre = [...rdvs.map((r) => `${r.sorte === "colloque" ? "Colloque" : "Rendez-vous"} ${r.symbole}${r.heure ? ` à ${r.heure.replace(":", " h ")}` : ""}`), c ? `${po?.symbole ?? "Horaire spécial"} · ${hm(c.compte)}` : vac.has(j.jour) ? "Vacances" : abs.has(j.jour) ? "Absent" : "Libre", ...(fs ?? [])].join("\n");
                         return (
                           <td key={j.jour} className={colJour(j)}>
                             <button className={classes("cell", sel && "sel", fs && "faute")} title={titre} onClick={() => onChoisir({ type: "case", personne: l.id, jour: j.jour })}>
                               {c ? (
                                 <span className={classes("p", (c.debut !== undefined || c.poste === null) && "mod")} style={couleurTexte(po?.couleur ?? "#475569")}>{po?.symbole ?? "Autre"}</span>
                               ) : vac.has(j.jour) ? <span className="abs">VAC</span> : abs.has(j.jour) ? <span className="abs">ABS</span> : null}
+                              {rdvs.length > 0 && <span className="rdv" aria-label="Rendez-vous">✱</span>}
                               {verrous.has(k) && <Lock size={9} className="lock" />}
                             </button>
                           </td>
@@ -128,6 +130,7 @@ export default function Grille({ e, selection, onChoisir, maisonNom }: { e: Etat
         <span className="row gap-4"><Lock size={11} />case bloquée</span>
         <span className="row gap-4"><span style={{ width: 14, height: 14, borderRadius: 4, boxShadow: "inset 0 0 0 2px var(--danger)" }} />faute</span>
         <span>* horaire modifié</span>
+        <span><b style={{ color: "var(--primary)" }}>✱</b> accompagne un rendez-vous</span>
       </div>
     </>
   );

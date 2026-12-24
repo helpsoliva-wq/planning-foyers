@@ -110,6 +110,11 @@ export default function Panneau({ e, base, selection, onFermer, onEtat }: { e: E
         <button className="btn btn-ghost icon-btn" onClick={onFermer}><X size={18} /></button>
       </div>
       <div className="panneau-body">
+        {e.rendez_vous.filter((r) => r.jour === jour && r.accompagnent.includes(ligne.id)).map((r) => (
+          <Alerte key={`${r.poste}-${r.heure}`} type="ok">
+            ✱ {r.sorte === "colloque" ? "Colloque pour" : "Rendez-vous de"} {r.symbole}{r.heure ? ` à ${r.heure.replace(":", " h ")}` : ""} : {ligne.prenom} accompagne.
+          </Alerte>
+        ))}
         <div className="alerte alerte-info"><MessageSquareText size={16} /><div>{pq ? pq.texte : "…"}</div></div>
         {ligne.remarques && <Alerte type="warn">Remarque : {ligne.remarques}</Alerte>}
         <div>

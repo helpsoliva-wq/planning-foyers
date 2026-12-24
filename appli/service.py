@@ -116,6 +116,7 @@ def etat(s: Session, maison: Maison, m: Mois) -> dict:
             "semaines": c.get("minutes_semaine", {}),
             "vacances": sa.get("vacances", []), "absences": sa.get("absences", []), "arrets": sa.get("arrets", []),
             "requis": sa.get("requis", []), "remarques": p.remarques, "postes": list(p.postes or []),
+            "referent": list(p.referent or []),
         }
         if p.statut == "fixe":
             ligne["ecart"] = prevu - (o.du or 0)
@@ -223,6 +224,8 @@ def rendez_vous(t: Traducteur, m: Mois, plan_db: dict) -> list[dict]:
         sortie.append({"jour": e["jour"], "heure": e.get("heure", ""), "poste": po.id, "symbole": po.symbole,
                        "couleur": po.couleur, "personnes": [x.prenom for x in qui], "tous": bool(e.get("tous")),
                        "sorte": e.get("sorte", "rdv"),
+                       "personnes_ids": [x.id for x in qui],
+                       "accompagnent": [x.id for x in qui if x.id in (la if e.get("tous") else sur)],
                        "presents": presents, "ok": ok})
     return sortie
 

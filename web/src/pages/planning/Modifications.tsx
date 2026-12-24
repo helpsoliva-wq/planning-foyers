@@ -135,6 +135,18 @@ export default function Modification({ genre, e, base, onFermer, onEtat }: { gen
     const sym = e.postes.find((p) => p.id === c.poste)?.symbole ?? "autre";
     return c.poste === poste ? `déjà sur ${sym}` : `travaille déjà (${sym})`;
   };
+  // D'abord ceux qui travaillent ce jour-là, puis ceux qui sont libres (référent en premier), puis les absents.
+  const rang = (l: (typeof e.lignes)[number]) => (situation(l).startsWith("déjà sur") ? 0 : 1) * 2 + (l.referent.includes(poste as number) ? 0 : 1);
+  const tri = (x: typeof candidats) => [...x].sort((a, b) => rang(a) - rang(b));
+  const travaille = (l: (typeof e.lignes)[number]) => !!jourRdv && e.cases.some((x) => x.personne === l.id && x.jour === jourRdv);
+  const pasLa = (l: (typeof e.lignes)[number]) => ["en vacances", "absent"].includes(situation(l));
+  const groupes = !jourRdv || !e.mois.a_un_plan
+    ? [{ t: "", aide: "", l: tri(candidats) }]
+    : [
+        { t: "Ils travaillent ce jour-là", aide: "", l: tri(candidats.filter((l) => travaille(l) && !pasLa(l))) },
+        { t: "Ils sont libres ce jour-là", aide: "Si vous en choisissez un, BDM change le planning pour qu'il travaille ce jour-là.", l: tri(candidats.filter((l) => !travaille(l) && !pasLa(l))) },
+        { t: "Ils ne sont pas là", aide: "", l: candidats.filter(pasLa) },
+      ];
   const dejaBon = genre === "rdv" && !!jourRdv && accomp.some((i) => e.cases.some((x) => x.personne === i && x.jour === jourRdv && x.poste === poste)) && !(tous && accomp.length > 1);
 
   if (applique && tipee) {
@@ -227,18 +239,27 @@ export default function Modification({ genre, e, base, onFermer, onEtat }: { gen
                 {poste !== "" && (
                   <Champ label="Qui peut accompagner ?" aide="Vous pouvez en choisir plusieurs. BDM vous dit ce que chacun fait déjà ce jour-là.">
                     <div className="col gap-4">
-                      {candidats.map((l) => {
-                        const on = accomp.includes(l.id);
-                        const sit = situation(l);
-                        const pris = sit === "en vacances" || sit === "absent";
-                        return (
-                          <label key={l.id} className="row" style={{ gap: 8, opacity: pris ? 0.5 : 1, cursor: pris ? "default" : "pointer" }}>
-                            <input type="checkbox" checked={on} disabled={pris} onChange={() => setAccomp(on ? accomp.filter((i) => i !== l.id) : [...accomp, l.id])} />
-                            <span className="strong">{l.nom}</span>
-                            {sit && <span className={sit.startsWith("déjà sur") ? "small" : "small muted"} style={sit.startsWith("déjà sur") ? { color: "var(--primary)", fontWeight: 600 } : undefined}>{sit}</span>}
-                          </label>
-                        );
-                      })}
+                      {!jourRdv && candidats.length > 0 && <span className="muted small">Choisissez d'abord le jour, à droite : BDM vous montre qui travaille ce jour-là.</span>}
+                      {groupes.map((g) => g.l.length > 0 && (
+                        <div key={g.t} className="col gap-4" style={{ marginBottom: 6 }}>
+                          {jourRdv && <div className="small strong">{g.t}</div>}
+                          {jourRdv && g.aide && <div className="tiny muted">{g.aide}</div>}
+                          {g.l.map((l) => {
+                            const on = accomp.includes(l.id);
+                            const sit = situation(l);
+                            const pris = sit === "en vacances" || sit === "absent";
+                            const ref = l.referent.includes(poste as number);
+                            return (
+                              <label key={l.id} className="row" style={{ gap: 8, opacity: pris ? 0.5 : 1, cursor: pris ? "default" : "pointer" }}>
+                                <input type="checkbox" checked={on} disabled={pris} onChange={() => setAccomp(on ? accomp.filter((i) => i !== l.id) : [...accomp, l.id])} />
+                                <span className="strong">{l.nom}</span>
+                                {ref && <span className="badge badge-ok">référent</span>}
+                                {sit && <span className={sit.startsWith("déjà sur") ? "small" : "small muted"} style={sit.startsWith("déjà sur") ? { color: "var(--primary)", fontWeight: 600 } : undefined}>{sit}</span>}
+                              </label>
+                            );
+                          })}
+                        </div>
+                      ))}
                       {candidats.length === 0 && <span className="muted small">Personne ne fait encore ce poste. Cochez-le dans « L'équipe ».</span>}
                     </div>
                   </Champ>
