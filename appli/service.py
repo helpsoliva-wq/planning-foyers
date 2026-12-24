@@ -549,6 +549,19 @@ def resume_solution(t: Traducteur, ph: Phrases, genre: str, d: dict, plan_avant:
                     phrases.append(f"{quoi} : personne de l'équipe ne peut, et ce poste ne va jamais à l'intérim. À régler à la main.")
                 else:
                     phrases.append(f"{quoi} : personne de l'équipe ne peut, il est à demander à l'intérim.")
+    # Ce qui bouge autour : un poste qui n'a plus personne, ou qui n'a plus besoin d'intérim. Sans cela on ne sait pas
+    # « qui reprend » le poste d'une personne déplacée.
+    deja_dit = {(r.get("poste"), r.get("jour")) for r in d.get("_retirees", [])}
+    avant = {(x["poste"], x["jour"]): x["nombre"] for x in t.manques_calcules(plan_avant)}
+    apres = {(x["poste"], x["jour"]): x["nombre"] for x in t.manques_calcules(plan_apres)}
+    for (pid, jour) in sorted(set(avant) | set(apres), key=lambda k: (k[1], k[0])):
+        if (pid, jour) in deja_dit:
+            continue
+        sym = next((x.symbole for x in t.postes if x.id == pid), "?")
+        if apres.get((pid, jour), 0) > avant.get((pid, jour), 0):
+            phrases.append(f"Le {sym} du {ph.date(jour)} n'a plus personne de l'équipe : il est à demander à l'intérim.")
+        elif apres.get((pid, jour), 0) < avant.get((pid, jour), 0):
+            phrases.append(f"Le {sym} du {ph.date(jour)} n'a plus besoin de l'intérim : l'équipe le tient.")
     return phrases
 
 

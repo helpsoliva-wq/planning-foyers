@@ -42,7 +42,7 @@ export default function Accueil() {
     : r.fautes ? `${r.nom} : ${r.fautes} faute${r.fautes > 1 ? "s" : ""} à corriger.`
       : `${r.nom} : tout est en règle${r.interim ? `, ${r.interim} case${r.interim > 1 ? "s" : ""} à commander en intérim` : ""}.`;
   const autres = [
-    { k: "besoin", i: CalendarPlus, t: "Plus ou moins de monde un jour", d: "Dates des parents, sortie, résident en famille." },
+    { k: "besoin", i: CalendarPlus, t: "Changer le nombre de personnes sur un poste", d: "Dates des parents, sortie, résident en famille." },
     { k: "rdv", i: UserRoundCheck, t: "Rendez-vous", d: "Un résident a un rendez-vous : le bon accompagnant ce jour-là." },
     { k: "echange", i: ArrowLeftRight, t: "Échanger deux personnes", d: "Deux personnes échangent un jour." },
   ];

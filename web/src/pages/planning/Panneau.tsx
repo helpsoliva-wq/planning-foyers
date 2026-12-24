@@ -115,8 +115,6 @@ export default function Panneau({ e, base, selection, onFermer, onEtat }: { e: E
             ✱ {r.sorte === "colloque" ? "Colloque pour" : "Rendez-vous de"} {r.symbole}{r.heure ? ` à ${r.heure.replace(":", " h ")}` : ""} : {ligne.prenom} accompagne.
           </Alerte>
         ))}
-        <div className="alerte alerte-info"><MessageSquareText size={16} /><div>{pq ? pq.texte : "…"}</div></div>
-        {ligne.remarques && <Alerte type="warn">Remarque : {ligne.remarques}</Alerte>}
         <div>
           <div className="row"><h3 className="grow">Mettre sur</h3>
             <Bouton taille="sm" variante="ghost" icone={bloque ? <Lock size={14} /> : <LockOpen size={14} />} onClick={() => basculerVerrou(ligne.id, !bloque)}>{bloque ? "Bloquée" : "Bloquer"}</Bouton>

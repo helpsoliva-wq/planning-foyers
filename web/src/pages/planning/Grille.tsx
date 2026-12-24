@@ -145,7 +145,7 @@ export default function Grille({ e, selection, onChoisir, maisonNom }: { e: Etat
         <span className="row gap-4"><Lock size={11} />case bloquée</span>
         <span className="row gap-4"><span style={{ width: 14, height: 14, borderRadius: 4, boxShadow: "inset 0 0 0 2px var(--danger)" }} />faute</span>
         <span>* horaire modifié</span>
-        <span><b style={{ color: "var(--primary)" }}>✱</b> accompagne un rendez-vous</span>
+        <span className="row gap-4"><b style={{ width: 15, height: 15, borderRadius: "50%", display: "inline-grid", placeItems: "center", fontSize: 11, color: "#fff", background: "#e11d48" }}>✱</b> accompagne un rendez-vous ou un colloque (cliquez la case pour l'heure)</span>
       </div>
     </>
   );

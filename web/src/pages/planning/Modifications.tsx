@@ -57,7 +57,7 @@ export default function Modification({ genre, e, base, onFermer, onEtat }: { gen
   const [erreur, setErreur] = useState("");
   const [applique, setApplique] = useState(false);
 
-  const titres: Record<Genre, string> = { absent: "Quelqu'un est absent", besoin: "Plus ou moins de monde un jour", presence: "Quelqu'un doit être là", echange: "Échanger deux personnes", rdv: "Rendez-vous ou colloque pour un résident" };
+  const titres: Record<Genre, string> = { absent: "Quelqu'un est absent", besoin: "Changer le nombre de personnes sur un poste", presence: "Quelqu'un doit être là", echange: "Échanger deux personnes", rdv: "Rendez-vous ou colloque pour un résident" };
   const sous: Record<Genre, string> = {
     absent: "Choisissez la personne et ses jours d'absence. L'appli propose 3 façons de la remplacer, en changeant le moins de cases possible. Aucun motif n'est demandé.",
     besoin: "Certains jours, il faut plus ou moins de monde sur un poste. Exemple : un résident rentre dans sa famille le week-end, il ne faut personne sur son accompagnement. Ou une sortie : il faut 2 personnes au lieu de 1.",

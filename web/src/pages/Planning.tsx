@@ -180,7 +180,7 @@ export default function Planning() {
 
       {e.mois.a_un_plan && plus && (
         <div className="barre-outils">
-          <Bouton icone={<CalendarPlus size={15} />} onClick={() => setModif("besoin")}>Plus ou moins de monde un jour</Bouton>
+          <Bouton icone={<CalendarPlus size={15} />} onClick={() => setModif("besoin")}>Changer le nombre de personnes sur un poste</Bouton>
           <Bouton icone={<ArrowLeftRight size={15} />} onClick={() => setModif("echange")}>Échanger deux personnes</Bouton>
           <Bouton icone={<Printer size={15} />} onClick={() => { setOnglet("grille"); setTimeout(() => window.print(), 50); }}>Imprimer A4</Bouton>
           <Bouton icone={<FileSpreadsheet size={15} />} onClick={() => setVue("tipee")}>Vue tipee</Bouton>
@@ -298,7 +298,7 @@ export default function Planning() {
             <Barre fraction={gen.fraction} />
             <div className="row small muted">
               <span className="grow">{gen.etape ? `En ce moment : ${gen.etape}. ` : ""}{gen.prevu && gen.ecoule > gen.prevu + 10 ? "C'est un peu plus long que prévu. Encore quelques instants…" : "CCT, besoins, heures de chacun, week-ends, préférences…"}</span>
-              <span>environ {gen.prevu} s</span>
+              <span className="strong" style={{ fontVariantNumeric: "tabular-nums" }}>{Math.floor(gen.ecoule / 60) > 0 ? `${Math.floor(gen.ecoule / 60)} min ` : ""}{Math.round(gen.ecoule % 60)} s</span>
             </div>
           </div>
         </Modale>
