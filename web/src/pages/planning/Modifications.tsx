@@ -157,6 +157,11 @@ export default function Modification({ genre, e, base, onFermer, onEtat }: { gen
         { t: "Ils sont libres ce jour-là", aide: "Si vous en choisissez un, BDM change le planning pour qu'il travaille ce jour-là.", l: tri(candidats.filter((l) => !travaille(l) && !pasLa(l))) },
         { t: "Ils ne sont pas là", aide: "", l: candidats.filter(pasLa) },
       ];
+  // Colloque pour un résident : les jours où le plus de personnes de son équipe travaillent déjà.
+  const meilleurs = genre === "rdv" && sorte === "colloque" && poste !== "" && e.mois.a_un_plan
+    ? e.jours.map((j) => ({ jour: j.jour, ids: candidats.filter((l) => e.cases.some((x) => x.personne === l.id && x.jour === j.jour)).map((l) => l.id) }))
+        .filter((x) => x.ids.length > 1).sort((a, b) => b.ids.length - a.ids.length || a.jour - b.jour).slice(0, 5)
+    : [];
   const dejaBon = genre === "rdv" && !!jourRdv && accomp.some((i) => e.cases.some((x) => x.personne === i && x.jour === jourRdv && x.poste === poste)) && !(tous && accomp.length > 1);
 
   if (applique && tipee) {
@@ -295,6 +300,20 @@ export default function Modification({ genre, e, base, onFermer, onEtat }: { gen
           </div>
           <Champ label={genre === "presence" ? "Quel jour ?" : genre === "echange" ? "Quel(s) jour(s) échanger ?" : "Quels jours ?"}>
             <ChoixJours e={e} valeur={jours} onChange={setJours} un={genre === "presence" || genre === "rdv"} />
+            {genre === "rdv" && sorte === "colloque" && meilleurs.length > 0 && (
+              <div className="col gap-4 mt-12">
+                <div className="small strong">Les jours où le plus de monde est là</div>
+                <div className="row-wrap" style={{ gap: 6 }}>
+                  {meilleurs.map((x) => (
+                    <button key={x.jour} type="button" className="chip" style={jours[0] === x.jour ? { background: "var(--primary)", color: "#fff", borderColor: "var(--primary)" } : undefined}
+                      onClick={() => { setJours([x.jour]); setAccomp(x.ids); setTous(x.ids.length > 1); }}>
+                      {e.jours[x.jour - 1]?.court} {x.jour} · {x.ids.length} sur {candidats.length}
+                    </button>
+                  ))}
+                </div>
+                <div className="tiny muted">Cliquez un jour : BDM coche ceux qui travaillent déjà ce jour-là.</div>
+              </div>
+            )}
           </Champ>
         </div>
       )}
