@@ -742,3 +742,17 @@ def test_colloque_resident_ne_bouge_rien(client, maison):
     assert r["jour"] == 24 and r["heure"] == "14:00" and set(r["accompagnent"]) == set(r["personnes_ids"]) & la
     e = client.delete(f"{base}/rdv?jour=24&poste={ab}").json()
     assert not [x for x in e["rendez_vous"] if x.get("leger")]
+
+
+def test_ce_qui_a_change(client, maison):
+    """« Ce qui a changé » donne les changements de tous les mois, avec le détail case par case."""
+    mid = maison["id"]
+    base = f"/api/maisons/{mid}/mois/2027/2"
+    e = client.get(base).json()
+    c = next(x for x in e["cases"] if x["jour"] > 10)
+    r = client.post(f"{base}/case", json={"personne": c["personne"], "jour": c["jour"], "poste": None})
+    assert r.status_code == 200, r.text
+    liste = client.get(f"/api/maisons/{mid}/changements").json()
+    h = liste[0]
+    assert h["mois"] == 2 and h["cases"] == 1 and h["detail"][0]["jour"] == c["jour"] and h["detail"][0]["apres"] is None
+    assert {x["mois"] for x in liste} >= {2}

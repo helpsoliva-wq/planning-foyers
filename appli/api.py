@@ -27,7 +27,7 @@ from . import coller, config, service, travaux
 from .anonymat import FuiteDeNom
 from .base import Acces, Connexion, Historique, Invitation, JournalAcces, Maison, Mois, Personne, Poste, Travail, Utilisateur, maintenant, session
 from .feries import feries_vaud
-from .phrases import MOIS
+from .phrases import JOURS_COURTS, MOIS
 from .securite import (DUREE_CODE, DUREE_SESSION, code, empreinte, empreinte_code, envoyer_code, jeton,
                        verifier_mot_de_passe)
 from .traduction import PRIORITES_DEFAUT, REGLAGES_DEFAUT, a_faire_calcule, parts_des_mois, reglages, valeur_jour
@@ -1001,6 +1001,49 @@ def pourquoi(mid: int, an: int, mo: int, jour: int, personne: Optional[int] = No
              u: Utilisateur = Depends(utilisateur), s: Session = Depends(db)):
     m = maison_de(s, u, mid)
     return service.pourquoi(s, m, mois_de(s, m, an, mo), jour, personne, poste)
+
+
+@app.get("/api/maisons/{mid}/changements")
+def changements(mid: int, u: Utilisateur = Depends(utilisateur), s: Session = Depends(db)):
+    """
+    « Ce qui a changé » : les derniers changements de TOUS les mois de la maison, avec le détail case par case
+    (qui, quel jour, avant, après). Le détail est recalculé en comparant le planning d'avant et celui d'après.
+    """
+    m = maison_de(s, u, mid)
+    mois = {x.id: x for x in s.scalars(select(Mois).where(Mois.maison_id == m.id)).all()}
+    if not mois:
+        return []
+    tous = list(reversed(s.scalars(select(Historique).where(Historique.mois_id.in_(list(mois)))
+                                   .order_by(Historique.id.desc()).limit(80)).all()))
+    suivant: dict[int, dict | None] = {}
+    dernier: dict[int, Historique] = {}
+    for h in tous:                                        # le planning d'après = celui d'avant le changement suivant
+        if h.mois_id in dernier:
+            suivant[dernier[h.mois_id].id] = (h.etat_avant or {}).get("plan")
+        dernier[h.mois_id] = h
+    for h in dernier.values():
+        suivant[h.id] = mois[h.mois_id].plan
+    noms = {p.id: p.nom_complet for p in m.personnes}
+    syms = {p.id: p.symbole for p in m.postes}
+    sortie = []
+    for h in reversed(tous):
+        x = mois[h.mois_id]
+        a = {(c["personne"], c["jour"]): c for c in ((h.etat_avant or {}).get("plan") or {}).get("cases", [])}
+        b = {(c["personne"], c["jour"]): c for c in (suivant.get(h.id) or {}).get("cases", [])}
+        detail = []
+        for (pid, jour) in sorted(set(a) | set(b), key=lambda k: (k[1], noms.get(k[0], ""))):
+            ca, cb = a.get((pid, jour)), b.get((pid, jour))
+            if ca and cb and ca.get("poste") == cb.get("poste") and ca.get("compte") == cb.get("compte"):
+                continue
+            if pid not in noms:
+                continue
+            nom_case = lambda c: (syms.get(c.get("poste"), "horaire spécial") if c else None)  # noqa: E731
+            detail.append({"jour": jour, "js": JOURS_COURTS[calendar.weekday(x.annee, x.mois, jour)], "nom": noms[pid],
+                           "avant": nom_case(ca), "apres": nom_case(cb)})
+        sortie.append({"id": h.id, "quand": h.quand.isoformat(timespec="minutes") + "Z", "qui": h.qui, "libelle": h.libelle,
+                       "annee": x.annee, "mois": x.mois, "nom_mois": f"{MOIS[x.mois - 1]} {x.annee}",
+                       "premier": not a, "cases": len(detail), "detail": detail[:200]})
+    return sortie
 
 
 @app.get("/api/maisons/{mid}/mois/{an}/{mo}/historique")

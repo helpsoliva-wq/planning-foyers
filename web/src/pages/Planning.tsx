@@ -36,6 +36,7 @@ export default function Planning() {
   const arrete = useRef(false);
   const [modif, setModif] = useState<Genre | null>(null);
   const [vacances, setVacances] = useState(false);
+  const [changes, setChanges] = useState(false);
   const [plus, setPlus] = useState(false);          // les boutons qu'on utilise rarement restent cachés
   const [vue, setVue] = useState<"tipee" | "mail" | null>(null);
   const [blocages, setBlocages] = useState<string[] | null>(null);
@@ -173,6 +174,7 @@ export default function Planning() {
           <Bouton icone={<UserMinus size={15} />} onClick={() => setModif("absent")}>Quelqu'un est absent</Bouton>
           <Bouton icone={<UserRoundCheck size={15} />} onClick={() => setModif("rdv")}>Rendez-vous</Bouton>
           <Bouton icone={<Palmtree size={15} />} onClick={() => setVacances(true)}>Poser des vacances</Bouton>
+          <Bouton icone={<RotateCcw size={15} />} onClick={() => setChanges(true)}>Ce qui a changé</Bouton>
           <div className="grow" />
           <span className="muted small">{e.mois.etat !== "valide" && joursAvant >= 0 ? `À communiquer d'ici le ${limite.toLocaleDateString("fr-CH", { day: "numeric", month: "long" })} (dans ${joursAvant} jour${joursAvant > 1 ? "s" : ""})` : ""}</span>
         </div>
@@ -292,6 +294,7 @@ export default function Planning() {
         accompagnements={e.postes.filter((p) => p.type === "accompagnement").map((p) => ({ id: p.id, symbole: p.symbole }))}
         du0={`${annee}-${String(mois).padStart(2, "0")}-01`} onFermer={() => setVacances(false)} onFait={charger} />}
       {modif && <Modification genre={modif} e={e} base={base} onFermer={() => setModif(null)} onEtat={setE} />}
+      {changes && <CeQuiAChange maisonId={maison.id} annee={annee} mois={mois} onFermer={() => setChanges(false)} />}
       {gen && (
         <Modale titre="Le moteur construit le planning" sous="Il cherche, parmi des milliards de plannings, celui qui respecte toutes les règles, priorité par priorité." onFermer={arreterCalcul}
           pied={<Bouton onClick={arreterCalcul}>Arrêter</Bouton>}>
@@ -365,6 +368,50 @@ function Controle({ e, onVoir }: { e: EtatMois; onVoir: (f: EtatMois["fautes"][n
         </div>
       </Carte>
     </div>
+  );
+}
+
+type Changement = { id: number; quand: string; qui: string; libelle: string; annee: number; mois: number; nom_mois: string; premier: boolean; cases: number; detail: { jour: number; js: string; nom: string; avant: string | null; apres: string | null }[] };
+
+/** « Ce qui a changé » : les derniers changements, sur ce mois ou sur tous les mois, avec le détail case par case. */
+function CeQuiAChange({ maisonId, annee, mois, onFermer }: { maisonId: number; annee: number; mois: number; onFermer: () => void }) {
+  const [liste, setListe] = useState<Changement[] | null>(null);
+  const [ou, setOu] = useState<"mois" | "tout">("mois");
+  const [ouvert, setOuvert] = useState<number | null>(null);
+  useEffect(() => { api.get<Changement[]>(`/maisons/${maisonId}/changements`).then(setListe).catch(() => setListe([])); }, [maisonId]);
+  const vus = (liste ?? []).filter((h) => ou === "tout" || (h.annee === annee && h.mois === mois));
+  const nbMois = new Set((liste ?? []).map((h) => h.nom_mois)).size;
+  return (
+    <Modale titre="Ce qui a changé" sous="Chaque changement, du plus récent au plus ancien. Cliquez « Détail » pour voir les cases." onFermer={onFermer} large
+      pied={<Bouton variante="primary" onClick={onFermer}>Fermer</Bouton>}>
+      {!liste ? <Chargement /> : (
+        <div className="col gap-12">
+          <div className="seg" style={{ alignSelf: "flex-start" }}>
+            <button type="button" className={ou === "mois" ? "on" : ""} onClick={() => setOu("mois")}>Ce mois</button>
+            <button type="button" className={ou === "tout" ? "on" : ""} onClick={() => setOu("tout")}>Tous les mois{nbMois > 1 ? ` (${nbMois})` : ""}</button>
+          </div>
+          {vus.length === 0 && <div className="muted">Aucun changement pour l'instant.</div>}
+          {vus.map((h) => (
+            <div key={h.id} className="card" style={{ padding: "10px 12px" }}>
+              <div className="row" style={{ gap: 10 }}>
+                <div className="grow">
+                  <div className="strong">{h.libelle}</div>
+                  <div className="small muted">{h.nom_mois} · {new Date(h.quand).toLocaleString("fr-CH", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })} · {h.premier ? "premier planning du mois" : h.cases === 0 ? "aucune case changée" : `${h.cases} case${h.cases > 1 ? "s" : ""} changée${h.cases > 1 ? "s" : ""}`}</div>
+                </div>
+                {h.cases > 0 && !h.premier && <Bouton taille="sm" onClick={() => setOuvert(ouvert === h.id ? null : h.id)}>{ouvert === h.id ? "Fermer" : "Détail"}</Bouton>}
+              </div>
+              {ouvert === h.id && (
+                <table className="table mt-8"><tbody>
+                  {h.detail.map((c, i) => (
+                    <tr key={i}><td className="num strong" style={{ width: 70 }}>{c.js} {c.jour}</td><td>{c.nom}</td><td className="muted">{c.avant ?? "libre"}</td><td style={{ width: 20 }}>→</td><td className="strong">{c.apres ?? "libre"}</td></tr>
+                  ))}
+                </tbody></table>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </Modale>
   );
 }
 
