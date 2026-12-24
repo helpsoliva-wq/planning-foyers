@@ -709,3 +709,22 @@ def test_journee_observation(client, maison):
     assert client.post(f"{base}/observation", json={"jour": 12, "nom": ""}).status_code == 400
     e = client.delete(f"{base}/observation?jour=12&nom=Camille").json()
     assert e["observations"] == []
+
+
+def test_absences_et_mail_du_besoin(client, maison):
+    """Une absence appliquée donne le mail du besoin (sans motif), et la page Absences compte les jours."""
+    mid = maison["id"]
+    base = f"/api/maisons/{mid}/mois/2027/2"
+    r = client.put(f"/api/maisons/{mid}", json={"reglages": {"destinataires_absence": {"interim": "interim@exemple.ch", "coordinateur": "", "responsable": "resp@exemple.ch"}}})
+    assert r.status_code == 200, r.text
+    e = client.get(base).json()
+    c = next(x for x in e["cases"] if x["jour"] > 20)
+    tid = client.post(f"{base}/proposer", json={"genre": "absent", "donnees": {"personne": c["personne"], "jours": [c["jour"]]}}).json()["travail"]
+    t = attendre(client, tid)
+    assert t["etat"] == "fini", t
+    e = client.post(f"{base}/appliquer", json={"travail": tid, "rang": 1}).json()
+    mail = e["tipee"]["mail"]
+    assert mail["destinataires"] == ["interim@exemple.ch", "resp@exemple.ch"] and mail["manquent"] == ["coordinateur"]
+    assert "est absent(e)" in mail["texte"] and "malad" not in mail["texte"].lower()
+    v = client.get(f"/api/maisons/{mid}/absences/2027").json()
+    assert v["totaux"][1] >= 1 and any(p["id"] == c["personne"] and p["mois"][1] >= 1 for p in v["personnes"])

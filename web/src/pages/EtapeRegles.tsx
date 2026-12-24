@@ -107,6 +107,16 @@ export default function EtapeRegles({ onSuivant, onRetour }: { onSuivant?: () =>
             <Segment valeur={r.mode_cout ?? "equilibre"} onChange={(v) => maj({ mode_cout: v })}
               options={[{ v: "equilibre", l: "Des heures égales chaque mois" }, { v: "econome", l: "Le moins d'intérim possible" }]} />
           </Question>
+          <Question titre="Quand quelqu'un est absent, à qui écrire ?" aide="BDM prépare le mail du besoin pour ces trois adresses. Il ne l'envoie jamais tout seul : vous le relisez et vous l'envoyez.">
+            <div className="col gap-8" style={{ maxWidth: 420 }}>
+              {([["interim", "L'intérim"], ["coordinateur", "Le coordinateur"], ["responsable", "Le responsable de la maison"]] as const).map(([k, l]) => (
+                <label key={k} className="col gap-4"><span className="label">{l}</span>
+                  <input className="input" type="email" placeholder="adresse e-mail" value={r.destinataires_absence?.[k] ?? ""}
+                    onChange={(x) => maj({ destinataires_absence: { interim: "", coordinateur: "", responsable: "", ...(r.destinataires_absence ?? {}), [k]: x.target.value } })} />
+                </label>
+              ))}
+            </div>
+          </Question>
           <Question titre="Y a-t-il un colloque d'équipe chaque semaine ?" aide="Ce jour-là, l'appli met tous les fixes au travail.">
             <Segment valeur={r.colloque.actif ? 1 : 0} onChange={(v) => colloque({ actif: v === 1 })} options={[{ v: 0, l: "Non" }, { v: 1, l: "Oui" }]} />
             {r.colloque.actif && (

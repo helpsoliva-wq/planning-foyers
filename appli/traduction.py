@@ -43,6 +43,8 @@ REGLAGES_DEFAUT: dict = {
     # Quand il manque du monde : "equilibre" = des heures bien égales chaque mois ; "econome" = le moins d'intérim
     # possible (une personne peut faire plus d'heures un mois, et moins les mois suivants).
     "mode_cout": "equilibre",
+    # À qui écrire quand quelqu'un est absent. BDM prépare le mail, la personne qui planifie l'envoie elle-même.
+    "destinataires_absence": {"interim": "", "coordinateur": "", "responsable": ""},
     "econome_fixe_plus": 16 * H,           # en mode économe : un fixe peut finir jusqu'à 16 h au-dessus de son dû
     "econome_solde_max": 24 * H,           # … tant que son avance cumulée ne dépasse pas 24 h
     "econome_seuil_rendre": 8 * H,         # dès 8 h d'avance, le mois suivant sert à rendre : moins que le dû, pour de bon

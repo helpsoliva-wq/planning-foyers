@@ -700,8 +700,51 @@ def valider_solution(s: Session, maison: Maison, m: Mois, qui: str, proposition:
         m.etat = "brouillon"
         m.valide_le = None
     liste = liste_tipee(s, maison, m, ancien_plan, m.plan)
+    if proposition.get("genre") == "absent":
+        liste["mail"] = mail_absence(s, maison, m, proposition.get("donnees") or {}, ancien_plan)
     noter(s, m, qui, proposition["titre"], avant, liste["changements"])
     return liste
+
+
+def mail_absence(s: Session, maison: Maison, m: Mois, donnees: dict, plan_avant: dict | None) -> dict:
+    """
+    Le mail du besoin, tout prêt, quand quelqu'un est absent : qui, quels jours, et ce qu'il faut demander à l'intérim
+    (poste et horaire). Jamais de motif. BDM n'envoie rien : la personne qui planifie l'ouvre dans sa messagerie.
+    """
+    t = traducteur(s, maison, m)
+    ph = Phrases(t)
+    p = next((x for x in maison.personnes if x.id == donnees.get("personne")), None)
+    jours = sorted(int(j) for j in donnees.get("jours") or [])
+    avant = {(x["poste"], x["jour"]): x["nombre"] for x in t.manques_calcules(plan_avant or {"cases": []})}
+    besoins = []
+    for x in sorted(t.manques_calcules(m.plan or {"cases": []}), key=lambda x: (x["jour"], x["poste"])):
+        plus = x["nombre"] - avant.get((x["poste"], x["jour"]), 0)
+        po = next((q for q in t.postes if q.id == x["poste"]), None)
+        if plus > 0 and po is not None:
+            deb, fin, _ = t.horaire_case({"poste": po.id, "jour": x["jour"]})
+            besoins.append({"jour": x["jour"], "date": ph.date(x["jour"]), "symbole": po.symbole, "nombre": plus,
+                            "horaire": f"{horaire(deb)}-{horaire(fin)}"})
+    if not jours:
+        quand = ""
+    elif jours == list(range(jours[0], jours[-1] + 1)) and len(jours) > 1:
+        quand = f"du {jours[0]} au {ph.date(jours[-1])}"
+    else:
+        quand = "le " + ", ".join(str(j) for j in jours[:-1]) + (" et " if len(jours) > 1 else "") + ph.date(jours[-1])
+    prenom = p.prenom if p else "Une personne"
+    lignes = [f"Bonjour,", "", f"{prenom} est absent(e) {quand} ({maison.nom})."]
+    if besoins:
+        lignes += ["", "Nous avons besoin d'un remplacement :"]
+        lignes += [f"- {b['date']} : {b['symbole']}, {b['horaire']}" + (f" ({b['nombre']} personnes)" if b["nombre"] > 1 else "")
+                   for b in besoins]
+        lignes += ["", "Merci de nous dire qui peut venir."]
+    else:
+        lignes += ["", "L'équipe couvre ces jours-là : il n'y a pas de remplacement à demander."]
+    lignes += ["", "Meilleures salutations"]
+    d = reglages(maison).get("destinataires_absence") or {}
+    a = [str(d.get(k) or "").strip() for k in ("interim", "coordinateur", "responsable")]
+    return {"destinataires": [x for x in a if x], "manquent": [n for n, x in zip(("intérim", "coordinateur", "responsable"), a) if not x],
+            "sujet": f"{maison.nom} : absence {quand}" + (f", {sum(b['nombre'] for b in besoins)} remplacement(s) à trouver" if besoins else ""),
+            "texte": "\n".join(lignes), "besoins": besoins}
 
 
 # ---------------------------------------------------------------------------------------- tipee

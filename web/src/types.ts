@@ -62,6 +62,7 @@ export type Reglages = {
   semaine_mode_remplacant: "strict" | "moyenne2" | "alerte";
   depassement_volume_remplacant: number;
   mode_cout?: "equilibre" | "econome";
+  destinataires_absence?: { interim: string; coordinateur: string; responsable: string };
   colloque: { actif: boolean; jour_semaine: number; postes: number[]; sans: number[]; sans_dates?: string[] };
   delai_communication_jours: number;
 };
@@ -180,6 +181,7 @@ export type EtatMois = {
 export type ListeTipee = {
   changements: { personne: number; nom: string; jour: number; date: string; avant: string | null; apres: string | null; horaire: string | null }[];
   messages: { personne: number; nom: string; texte: string }[];
+  mail?: { destinataires: string[]; manquent: string[]; sujet: string; texte: string; besoins: { jour: number; date: string; symbole: string; nombre: number; horaire: string }[] };
 };
 
 export type Effet = {

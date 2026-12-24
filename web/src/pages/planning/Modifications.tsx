@@ -385,9 +385,27 @@ function Solutions({ p, onValider }: { p: Proposition; onValider: (rang: number)
 
 export function ListeTipeeVue({ liste }: { liste: ListeTipee }) {
   const toast = useToast();
-  if (!liste.changements.length) return <Alerte type="info">Aucune case à changer dans tipee.</Alerte>;
+  const mail = liste.mail;
+  const blocMail = mail && (
+    <div>
+      <h3>Le mail du besoin, tout prêt</h3>
+      <div className="card col gap-8 mt-8" style={{ padding: "12px 14px" }}>
+        <div className="small"><span className="muted">Pour : </span>{mail.destinataires.length ? mail.destinataires.join(", ") : <span className="muted">aucune adresse pour l'instant</span>}</div>
+        {mail.manquent.length > 0 && <div className="tiny muted">Adresse à ajouter dans « Règles et réglages » : {mail.manquent.join(", ")}.</div>}
+        <div className="small strong">{mail.sujet}</div>
+        <div className="small" style={{ whiteSpace: "pre-wrap" }}>{mail.texte}</div>
+        <div className="row" style={{ gap: 8 }}>
+          <a className="btn btn-primary btn-sm" href={`mailto:${mail.destinataires.map(encodeURIComponent).join(",")}?subject=${encodeURIComponent(mail.sujet)}&body=${encodeURIComponent(mail.texte)}`}>Ouvrir dans ma messagerie</a>
+          <Bouton taille="sm" variante="ghost" icone={<Copy size={14} />} onClick={() => { copier(`${mail.sujet}\n\n${mail.texte}`); toast("Mail copié."); }}>Copier</Bouton>
+        </div>
+        <div className="tiny muted">BDM n'envoie rien tout seul : vous relisez, puis vous envoyez.</div>
+      </div>
+    </div>
+  );
+  if (!liste.changements.length) return <div className="col gap-16">{blocMail}<Alerte type="info">Aucune case à changer dans tipee.</Alerte></div>;
   return (
     <div className="col gap-16">
+      {blocMail}
       <table className="table">
         <thead><tr><th>Date</th><th>Personne</th><th>Avant</th><th>Après</th><th>Horaire</th></tr></thead>
         <tbody>

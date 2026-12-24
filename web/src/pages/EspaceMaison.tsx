@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { NavLink, Navigate, Route, Routes, useNavigate, useParams } from "react-router-dom";
-import { Building2, CalendarDays, Clock3, Home, LineChart, LogOut, Settings2, Users } from "lucide-react";
+import { Building2, CalendarDays, UserX, Clock3, Home, LineChart, LogOut, Settings2, Users } from "lucide-react";
 import { api } from "../api";
 import { Chargement } from "../components/ui";
 import { Logo } from "../components/Logo";
@@ -10,6 +10,7 @@ import Accueil from "./Accueil";
 import Questionnaire from "./Questionnaire";
 import Planning from "./Planning";
 import Suivi from "./Suivi";
+import Absences from "./Absences";
 import EtapePostes from "./EtapePostes";
 import EtapeEquipe from "./EtapeEquipe";
 import { EtapeMaison } from "./EtapeMaison";
@@ -50,6 +51,7 @@ export default function EspaceMaison() {
             <NavLink to={base} end className={({ isActive }) => (isActive ? "actif" : "")}><Home size={17} />Accueil</NavLink>
             <NavLink to={`${base}/mois/${courant[0]}/${courant[1]}`} className={({ isActive }) => (isActive ? "actif" : "")}><CalendarDays size={17} />Planning du mois</NavLink>
             <NavLink to={`${base}/suivi/${courant[0]}`} className={({ isActive }) => (isActive ? "actif" : "")}><LineChart size={17} />Suivi sur 12 mois</NavLink>
+            {regler && <NavLink to={`${base}/absences/${courant[0]}`} className={({ isActive }) => (isActive ? "actif" : "")}><UserX size={17} />Absences</NavLink>}
             {regler && <NavLink to={`${base}/equipe`} className={({ isActive }) => (isActive ? "actif" : "")}><Users size={17} />L'équipe</NavLink>}
             {regler && <NavLink to={`${base}/postes`} className={({ isActive }) => (isActive ? "actif" : "")}><Clock3 size={17} />Les postes</NavLink>}
             {regler && <NavLink to={`${base}/reglages`} className={({ isActive }) => (isActive ? "actif" : "")}><Settings2 size={17} />Règles et réglages</NavLink>}
@@ -65,6 +67,7 @@ export default function EspaceMaison() {
             <Route path="questionnaire/:etape" element={regler ? <Questionnaire /> : <Navigate to={base} />} />
             <Route path="mois/:an/:mo" element={<Planning />} />
             <Route path="suivi/:an" element={<Suivi />} />
+            <Route path="absences/:an" element={regler ? <Absences /> : <Navigate to={base} />} />
             <Route path="equipe" element={!regler ? <Navigate to={base} /> : <PageSimple titre="L'équipe" sous="Qui fait quoi, statut, compteurs repris de tipee et particularités."><EtapeEquipe /></PageSimple>} />
             <Route path="postes" element={!regler ? <Navigate to={base} /> : <PageSimple titre="Les postes" sous="Vos symboles, horaires et besoins. Les heures comptées se calculent seules."><EtapePostes /></PageSimple>} />
             <Route path="reglages" element={!regler ? <Navigate to={base} /> : <PageSimple titre="Règles et réglages" sous="La maison et ses règles. Les règles de la CCT sont toujours appliquées."><div className="col gap-24"><EtapeMaison /><EtapeRegles /><Acces /></div></PageSimple>} />

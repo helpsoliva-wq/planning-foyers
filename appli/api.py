@@ -1157,6 +1157,27 @@ def poser_vacances(mid: int, d: dict = Body(...), u: Utilisateur = Depends(utili
             "deja_planifies": deja, "periodes": periodes_de_vacances(s, m, du.year)}
 
 
+# ---------------------------------------------------------------------------------------- absences de l'année
+@app.get("/api/maisons/{mid}/absences/{an}")
+def absences(mid: int, an: int, u: Utilisateur = Depends(utilisateur), s: Session = Depends(db)):
+    """
+    Les jours d'absence de chacun, mois par mois. Jamais de motif, jamais de justificatif : seulement des nombres de jours.
+    Réservé à la personne qui règle la maison.
+    """
+    m = maison_de(s, u, mid, regler=True)
+    rows = {x.mois: x for x in s.scalars(select(Mois).where(Mois.maison_id == m.id, Mois.annee == an)).all()}
+    personnes = []
+    for p in sorted((p for p in m.personnes if p.actif), key=lambda p: (p.statut != "fixe", p.nom_complet)):
+        par_mois = []
+        for mo in range(1, 13):
+            sa = (rows[mo].saisies or {}).get(str(p.id), {}) if mo in rows else {}
+            par_mois.append(len({int(j) for j in list(sa.get("absences", [])) + list(sa.get("arrets", []))}))
+        personnes.append({"id": p.id, "nom": p.nom_complet, "statut": p.statut, "mois": par_mois, "total": sum(par_mois)})
+    totaux = [sum(p["mois"][k] for p in personnes) for k in range(12)]
+    return {"annee": an, "mois": ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."], "personnes": personnes,
+            "totaux": totaux, "total": sum(totaux), "absents": sum(1 for p in personnes if p["total"])}
+
+
 # ---------------------------------------------------------------------------------------- suivi sur 12 mois
 @app.get("/api/maisons/{mid}/suivi/{an}")
 def suivi(mid: int, an: int, u: Utilisateur = Depends(utilisateur), s: Session = Depends(db)):
