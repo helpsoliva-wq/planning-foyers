@@ -103,7 +103,7 @@ export default function SuiviPage() {
           </div>
         </Carte>
       )}
-      {poser && <ModaleVacances maisonId={maison.id} personnes={s.personnes.map((p) => ({ id: p.id, nom: p.nom }))} onFermer={() => setPoser(false)} onFait={relire} />}
+      {poser && <ModaleVacances maisonId={maison.id} personnes={s.personnes.map((p) => ({ id: p.id, nom: p.nom }))} accompagnements={maison.postes.filter((p) => p.type === "accompagnement").map((p) => ({ id: p.id, symbole: p.symbole }))} onFermer={() => setPoser(false)} onFait={relire} />}
     </>
   );
 }

@@ -999,8 +999,70 @@ def periodes_de_vacances(s: Session, m: Maison, annee: int) -> list[dict]:
                 sortie.append({"personne": p.id, "nom": p.nom_complet, "statut": p.statut, "du": debut.isoformat(),
                                "au": fin.isoformat(), "jours": (fin - debut).days + 1, "texte": _texte_periode(debut, fin)})
             debut = fin = j
+    for po in m.postes:                                  # résidents absents : l'accompagnement n'est pas à couvrir
+        jours = sorted({dt.date(x.annee, x.mois, int(e["jour"])) for x in rows for e in (x.exceptions or [])
+                        if e.get("resident") and e.get("poste") == po.id
+                        and 1 <= int(e["jour"]) <= calendar.monthrange(x.annee, x.mois)[1]})
+        debut = fin = None
+        for j in jours + [None]:
+            if j is not None and fin is not None and j == fin + dt.timedelta(days=1):
+                fin = j
+                continue
+            if debut is not None and (debut.year == annee or fin.year == annee):
+                sortie.append({"personne": 0, "poste": po.id, "nom": f"Résident de {po.symbole}", "statut": "resident",
+                               "du": debut.isoformat(), "au": fin.isoformat(), "jours": (fin - debut).days + 1,
+                               "texte": _texte_periode(debut, fin)})
+            debut = fin = j
     sortie.sort(key=lambda x: (x["du"], x["nom"]))
     return sortie
+
+
+def resident_absent(s: Session, m: Maison, u: Utilisateur, d: dict) -> dict:
+    """Un résident n'est pas là (vacances, week-end) : son accompagnement n'est pas à couvrir ces jours-là. Jamais de motif."""
+    po = next((x for x in m.postes if x.id == _entier(d.get("poste"))), None)
+    if po is None:
+        raise HTTPException(400, "Choisissez l'accompagnement du résident.")
+    try:
+        du, au = dt.date.fromisoformat(str(d.get("du"))), dt.date.fromisoformat(str(d.get("au") or d.get("du")))
+    except ValueError:
+        raise HTTPException(400, "Choisissez le premier et le dernier jour.")
+    if au < du:
+        raise HTTPException(400, "Le dernier jour est avant le premier.")
+    if (au - du).days > 366:
+        raise HTTPException(400, "Pas plus d'un an à la fois.")
+    retirer = bool(d.get("retirer"))
+    par_mois: dict[tuple[int, int], list[int]] = {}
+    j = du
+    while j <= au:
+        par_mois.setdefault((j.year, j.month), []).append(j.day)
+        j += dt.timedelta(days=1)
+    change, enlevees, valides = 0, [], []
+    for (an, mo), jours in par_mois.items():
+        x = mois_de(s, m, an, mo)
+        if x.etat == "valide":
+            valides.append(f"{MOIS[mo - 1]} {an}")
+            continue
+        avant = service.instantane(x)
+        ex = list(x.exceptions or [])
+        garde = [e for e in ex if not (e.get("genre", "besoin") == "besoin" and e.get("poste") == po.id
+                                       and int(e["jour"]) in jours and (e.get("resident") or not retirer))]
+        if not retirer:
+            garde += [{"genre": "besoin", "poste": po.id, "jour": jr, "nombre": 0, "resident": True} for jr in jours]
+            cases = (x.plan or {}).get("cases", [])
+            otees = [c for c in cases if c.get("poste") == po.id and c["jour"] in jours]
+            if otees:                            # le planning est déjà fait : ces cases n'ont plus lieu d'être
+                x.plan = {**x.plan, "cases": [c for c in cases if c not in otees]}
+                enlevees.append({"mois": f"{MOIS[mo - 1]} {an}", "cases": len(otees)})
+        if garde == ex:
+            continue
+        change += len(jours)
+        x.exceptions = garde
+        fait = "de retour" if retirer else "absent"
+        service.noter(s, x, u.email, f"Résident de {po.symbole} {fait} : {_texte_periode(du, au)}", avant)
+    s.commit()
+    return {"nom": f"Le résident de {po.symbole}", "texte": _texte_periode(du, au), "retirer": retirer, "jours": change,
+            "deja_planifies": [], "resident": True, "cases_enlevees": enlevees, "mois_valides": valides,
+            "periodes": periodes_de_vacances(s, m, du.year)}
 
 
 @app.get("/api/maisons/{mid}/vacances/{an}")
@@ -1015,6 +1077,8 @@ def poser_vacances(mid: int, d: dict = Body(...), u: Utilisateur = Depends(utili
     Un jour où la personne a déjà une case dans un planning n'est pas touché : il est rendu dans « deja_planifies ».
     """
     m = maison_de(s, u, mid)
+    if d.get("poste"):
+        return resident_absent(s, m, u, d)
     p = next((x for x in m.personnes if x.actif and x.id == _entier(d.get("personne"))), None)
     if p is None:
         raise HTTPException(400, "Choisissez une personne.")

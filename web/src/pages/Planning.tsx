@@ -276,6 +276,7 @@ export default function Planning() {
 
       {sel && onglet === "grille" && <Panneau e={e} base={base} selection={sel} onFermer={() => setSel(null)} onEtat={setE} />}
       {vacances && <ModaleVacances maisonId={maison.id} personnes={e.lignes.map((l) => ({ id: l.id, nom: l.nom }))}
+        accompagnements={e.postes.filter((p) => p.type === "accompagnement").map((p) => ({ id: p.id, symbole: p.symbole }))}
         du0={`${annee}-${String(mois).padStart(2, "0")}-01`} onFermer={() => setVacances(false)} onFait={charger} />}
       {modif && <Modification genre={modif} e={e} base={base} onFermer={() => setModif(null)} onEtat={setE} />}
       {gen && (

@@ -675,3 +675,25 @@ def test_mode_econome(client, maison):
     assert any("éviter l'intérim" in x for x in fixe2["objectif_detail"])
     assert client.get(f"/api/maisons/{mid}/mois/2027/2").status_code == 200
     client.put(f"/api/maisons/{mid}", json={"reglages": m0["reglages"]})
+
+
+def test_resident_absent(client, maison):
+    """Un résident absent : son accompagnement n'est pas à couvrir ces jours-là, les cases déjà posées sont enlevées."""
+    mid = maison["id"]
+    ab = next(p["id"] for p in maison["postes"] if p["symbole"] == "AB")
+    base = f"/api/maisons/{mid}/mois/2027/2"
+    e = client.get(base).json()
+    if not e["mois"]["a_un_plan"]:
+        t = attendre(client, client.post(f"{base}/generer", json={}).json()["travail"])
+        assert t["etat"] == "fini", t
+        e = client.get(base).json()
+    avant = [c for c in e["cases"] if c.get("poste") == ab and 15 <= c["jour"] <= 17]
+    r = client.post(f"/api/maisons/{mid}/vacances", json={"poste": ab, "du": "2027-02-15", "au": "2027-02-17"}).json()
+    assert r["resident"] and r["jours"] == 3 and "motif" not in str(r).lower()
+    assert sum(c["cases"] for c in r["cases_enlevees"]) == len(avant)
+    assert any(p.get("poste") == ab and p["du"] == "2027-02-15" and p["au"] == "2027-02-17" for p in r["periodes"])
+    e = client.get(base).json()
+    assert not [c for c in e["cases"] if c.get("poste") == ab and 15 <= c["jour"] <= 17]
+    assert not [x for x in e.get("manques", []) if x.get("poste") == ab and 15 <= x["jour"] <= 17]     # pas d'intérim demandé
+    r = client.post(f"/api/maisons/{mid}/vacances", json={"poste": ab, "du": "2027-02-15", "au": "2027-02-17", "retirer": True}).json()
+    assert not any(p.get("poste") == ab for p in r["periodes"])
