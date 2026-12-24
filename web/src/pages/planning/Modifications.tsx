@@ -49,7 +49,8 @@ export default function Modification({ genre, e, base, onFermer, onEtat }: { gen
   const [accomp, setAccomp] = useState<number[]>([]);
   const [tous, setTous] = useState(false);
   const [heureRdv, setHeureRdv] = useState("");
-  const [sorte, setSorte] = useState<"rdv" | "colloque">("rdv");
+  const [sorte, setSorte] = useState<"rdv" | "colloque" | "observation">("rdv");
+  const [nomObs, setNomObs] = useState("");
   const [calcul, setCalcul] = useState<{ fraction: number } | null>(null);
   const [prop, setProp] = useState<{ travail: number; p: Proposition } | null>(null);
   const [tipee, setTipee] = useState<ListeTipee | null>(null);
@@ -86,6 +87,15 @@ export default function Modification({ genre, e, base, onFermer, onEtat }: { gen
     if (genre === "presence") {
       if (qui === "personne") { if (personne === "") { setErreur("Choisissez la personne."); return; } donnees.personne = personne; if (poste !== "") donnees.postes = [poste]; }
       else { if (poste === "") { setErreur("Choisissez l'accompagnement."); return; } donnees.poste = poste; }
+    }
+    if (genre === "rdv" && sorte === "observation") {
+      if (!nomObs.trim()) { setErreur("Écrivez le prénom de la personne qui vient."); return; }
+      try {
+        onEtat(await api.post<EtatMois>(`${base}/observation`, { jour: jours[0], nom: nomObs, heure: heureRdv }));
+        toast("Journée d'observation ajoutée au planning.");
+        onFermer();
+      } catch (x) { setErreur((x as Error).message); }
+      return;
     }
     if (genre === "rdv") {
       if (poste === "") { setErreur("Choisissez l'accompagnement."); return; }
@@ -161,7 +171,7 @@ export default function Modification({ genre, e, base, onFermer, onEtat }: { gen
 
   return (
     <Modale titre={titres[genre]} sous={sous[genre]} onFermer={onFermer} large={!!prop}
-      pied={prop ? <Bouton onClick={() => setProp(null)}>Changer la demande</Bouton> : <><Bouton onClick={onFermer}>Annuler</Bouton><Bouton variante="primary" chargement={!!calcul} onClick={chercher}>{genre === "echange" ? "Échanger" : genre === "rdv" && !e.mois.a_un_plan ? "Enregistrer le rendez-vous" : genre === "rdv" && dejaBon ? "Enregistrer (rien ne bouge)" : "Chercher 3 solutions"}</Bouton></>}>
+      pied={prop ? <Bouton onClick={() => setProp(null)}>Changer la demande</Bouton> : <><Bouton onClick={onFermer}>Annuler</Bouton><Bouton variante="primary" chargement={!!calcul} onClick={chercher}>{genre === "echange" ? "Échanger" : genre === "rdv" && sorte === "observation" ? "Ajouter au planning" : genre === "rdv" && !e.mois.a_un_plan ? "Enregistrer le rendez-vous" : genre === "rdv" && dejaBon ? "Enregistrer (rien ne bouge)" : "Chercher 3 solutions"}</Bouton></>}>
       {calcul ? (
         <div className="vide"><Loader2 className="spin" size={22} /><div className="mt-8">Le moteur cherche les meilleures réparations, en changeant le moins de cases possible…</div><div className="mt-12" style={{ maxWidth: 320, margin: "12px auto 0" }}><Barre fraction={calcul.fraction} /></div></div>
       ) : prop ? (
@@ -225,18 +235,24 @@ export default function Modification({ genre, e, base, onFermer, onEtat }: { gen
                   <div className="seg" style={{ alignSelf: "flex-start" }}>
                     <button type="button" className={sorte === "rdv" ? "on" : ""} onClick={() => setSorte("rdv")}>Un rendez-vous</button>
                     <button type="button" className={sorte === "colloque" ? "on" : ""} onClick={() => setSorte("colloque")}>Un colloque pour un résident</button>
+                    <button type="button" className={sorte === "observation" ? "on" : ""} onClick={() => setSorte("observation")}>Une journée d'observation</button>
                   </div>
                 </Champ>
-                <Champ label="Pour quel accompagnement ?">
+                {sorte === "observation" && (
+                  <Champ label="Qui vient observer ?" aide="Une personne en plus ce jour-là. Elle se voit dans le planning, mais ne compte dans aucun calcul.">
+                    <input className="input" value={nomObs} maxLength={40} placeholder="Prénom" onChange={(x) => setNomObs(x.target.value)} />
+                  </Champ>
+                )}
+                {sorte !== "observation" && <Champ label="Pour quel accompagnement ?">
                   <select className="input" value={poste} onChange={(x) => { setPoste(x.target.value ? Number(x.target.value) : ""); setAccomp([]); }}>
                     <option value="">Choisir…</option>
                     {accompagnements.map((p) => <option key={p.id} value={p.id}>{p.symbole}</option>)}
                   </select>
-                </Champ>
+                </Champ>}
                 <Champ label="À quelle heure ? (facultatif)">
                   <input className="input" type="time" value={heureRdv} onChange={(x) => setHeureRdv(x.target.value)} style={{ maxWidth: 140 }} />
                 </Champ>
-                {poste !== "" && (
+                {poste !== "" && sorte !== "observation" && (
                   <Champ label="Qui peut accompagner ?" aide="Vous pouvez en choisir plusieurs. BDM vous dit ce que chacun fait déjà ce jour-là.">
                     <div className="col gap-4">
                       {!jourRdv && candidats.length > 0 && <span className="muted small">Choisissez d'abord le jour, à droite : BDM vous montre qui travaille ce jour-là.</span>}

@@ -912,6 +912,39 @@ def poser_rdv(mid: int, an: int, mo: int, d: dict = Body(...), u: Utilisateur = 
     return service.etat(s, m, x)
 
 
+@app.post("/api/maisons/{mid}/mois/{an}/{mo}/observation")
+def poser_observation(mid: int, an: int, mo: int, d: dict = Body(...), u: Utilisateur = Depends(utilisateur),
+                      s: Session = Depends(db)):
+    """Une journée d'observation : une personne en plus ce jour-là, vue dans le planning. Elle ne compte dans aucun calcul."""
+    m = maison_de(s, u, mid)
+    x = mois_de(s, m, an, mo)
+    jour, nom = _entier(d.get("jour")), " ".join(str(d.get("nom") or "").split())[:40]
+    if not 1 <= jour <= calendar.monthrange(an, mo)[1]:
+        raise service.ErreurMetier("Choisissez le jour.")
+    if not nom:
+        raise service.ErreurMetier("Écrivez le prénom de la personne qui vient.")
+    heure = str(d.get("heure") or "")[:5]
+    avant = service.instantane(x)
+    obs = [o for o in (x.infos or {}).get("observations", []) if not (o["jour"] == jour and o["nom"].lower() == nom.lower())]
+    x.infos = {**(x.infos or {}), "observations": obs + [{"jour": jour, "nom": nom, "heure": heure}]}
+    service.noter(s, x, u.email, f"Journée d'observation le {jour} : {nom}", avant)
+    s.commit()
+    return service.etat(s, m, x)
+
+
+@app.delete("/api/maisons/{mid}/mois/{an}/{mo}/observation")
+def enlever_observation(mid: int, an: int, mo: int, jour: int, nom: str = "", u: Utilisateur = Depends(utilisateur),
+                        s: Session = Depends(db)):
+    m = maison_de(s, u, mid)
+    x = mois_de(s, m, an, mo)
+    avant = service.instantane(x)
+    x.infos = {**(x.infos or {}), "observations": [o for o in (x.infos or {}).get("observations", [])
+                                                   if not (o["jour"] == jour and o["nom"] == nom)]}
+    service.noter(s, x, u.email, f"Journée d'observation enlevée le {jour} : {nom}", avant)
+    s.commit()
+    return service.etat(s, m, x)
+
+
 @app.delete("/api/maisons/{mid}/mois/{an}/{mo}/rdv")
 def enlever_rdv(mid: int, an: int, mo: int, jour: int, poste: int, u: Utilisateur = Depends(utilisateur),
                 s: Session = Depends(db)):

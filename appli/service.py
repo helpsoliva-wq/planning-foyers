@@ -154,6 +154,7 @@ def etat(s: Session, maison: Maison, m: Mois) -> dict:
         "manques": manques,
         "exceptions": m.exceptions or [],
         "rendez_vous": rendez_vous(t, m, plan_db),
+        "observations": sorted((m.infos or {}).get("observations", []), key=lambda o: (o["jour"], o.get("nom", ""))),
         "fautes": fautes,
         "alertes": alertes,
         "mesures": res.get("mesures", {}),

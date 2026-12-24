@@ -97,6 +97,21 @@ export default function Grille({ e, selection, onChoisir, maisonNom }: { e: Etat
                 })}
               </Fragment>
             ))}
+            {e.observations.length > 0 && (
+              <>
+                <tr className="section-ligne"><td className="nom" style={{ background: "var(--surface-2)" }}>Journée d'observation</td><td colSpan={nbCols - 1} /></tr>
+                {[...new Set(e.observations.map((o) => o.nom))].map((nom) => (
+                  <tr key={nom}>
+                    <td className="nom"><div className="n">{nom}</div><div className="s">vient observer</div></td>
+                    {e.jours.map((j) => {
+                      const o = e.observations.find((x) => x.nom === nom && x.jour === j.jour);
+                      return <td key={j.jour} className={colJour(j)}>{o ? <span className="cell" style={{ cursor: "default" }} title={`Journée d'observation${o.heure ? ` à ${o.heure.replace(":", " h ")}` : ""}`}><span className="p" style={{ background: "var(--surface-2)", color: "var(--ink-2)", border: "1px dashed var(--line, #cbd5e1)" }}>Obs</span></span> : null}</td>;
+                    })}
+                    <td className="tot" />
+                  </tr>
+                ))}
+              </>
+            )}
             {postesInterim.length > 0 && (
               <>
                 <tr className="section-ligne"><td className="nom" style={{ background: "var(--surface-2)", color: "var(--danger)" }}>À remplacer (intérim)</td><td colSpan={nbCols - 1} /></tr>

@@ -232,6 +232,18 @@ export default function Planning() {
           <Bouton taille="sm" variante="ghost" onClick={() => { setALaMain(false); setPinceau(null); }}>Fermer</Bouton>
         </div>
       )}
+      {onglet === "grille" && e.observations.length > 0 && (
+        <div className="row-wrap" style={{ gap: 6, marginBottom: 10 }}>
+          <span className="small strong">Journées d'observation</span>
+          {e.observations.map((o) => (
+            <span key={`${o.jour}-${o.nom}`} className="chip" style={{ cursor: "default", height: "auto", padding: "4px 8px" }}>
+              {e.jours[o.jour - 1]?.court ?? ""} {o.jour}{o.heure ? ` · ${o.heure.replace(":", " h ")}` : ""} · {o.nom}
+              <button type="button" title="Enlever" onClick={async () => { try { setE(await api.del<EtatMois>(`${base}/observation?jour=${o.jour}&nom=${encodeURIComponent(o.nom)}`)); } catch (x) { toast((x as Error).message, true); } }}
+                style={{ border: 0, background: "none", cursor: "pointer", color: "var(--ink-3)", padding: "0 0 0 4px" }}>×</button>
+            </span>
+          ))}
+        </div>
+      )}
       {onglet === "grille" && e.rendez_vous.length > 0 && (
         <div className="row-wrap" style={{ gap: 6, marginBottom: 10 }}>
           <span className="small strong">Rendez-vous et colloques du mois</span>

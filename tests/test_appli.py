@@ -697,3 +697,15 @@ def test_resident_absent(client, maison):
     assert not [x for x in e.get("manques", []) if x.get("poste") == ab and 15 <= x["jour"] <= 17]     # pas d'intérim demandé
     r = client.post(f"/api/maisons/{mid}/vacances", json={"poste": ab, "du": "2027-02-15", "au": "2027-02-17", "retirer": True}).json()
     assert not any(p.get("poste") == ab for p in r["periodes"])
+
+
+def test_journee_observation(client, maison):
+    """Une journée d'observation se voit dans le mois et ne change aucun calcul."""
+    base = f"/api/maisons/{maison['id']}/mois/2027/2"
+    avant = client.get(base).json()
+    e = client.post(f"{base}/observation", json={"jour": 12, "nom": "  Camille ", "heure": "09:00"}).json()
+    assert e["observations"] == [{"jour": 12, "nom": "Camille", "heure": "09:00"}]
+    assert [l["prevu"] for l in e["lignes"]] == [l["prevu"] for l in avant["lignes"]] and e["fautes"] == avant["fautes"]
+    assert client.post(f"{base}/observation", json={"jour": 12, "nom": ""}).status_code == 400
+    e = client.delete(f"{base}/observation?jour=12&nom=Camille").json()
+    assert e["observations"] == []
