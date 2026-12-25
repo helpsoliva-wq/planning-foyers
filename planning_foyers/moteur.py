@@ -703,12 +703,20 @@ def diagnostiquer(pb: dict, coeurs: int = 4, temps: float = 5.0) -> list[str]:
 
 
 def reparer(pb: dict, plan_avant: dict, solutions: int = 3, max_changements: int = 6,
-            temps: float = 9.0, coeurs: int = 4) -> list[dict]:
+            temps: float = 9.0, coeurs: int = 4, remplacants_dabord: bool = False,
+            a_couvrir: list | None = None) -> list[dict]:
     """
     Après une modification du problème (absent, besoin changé, présence requise), cherche les
     meilleures réparations : d'abord aucun poste « jamais en intérim » vide, puis le moins
     d'intérim, puis le moins de cases changées, puis les heures et les repos isolés.
     Rend jusqu'à `solutions` réparations différentes, de la meilleure à la moins bonne.
+
+    `remplacants_dabord` : une nouvelle case est donnée de préférence à un remplaçant ; un fixe n'est
+    déplacé ou ajouté que si aucun remplaçant ne peut (l'intérim reste le dernier recours).
+
+    `a_couvrir` : des places [besoin, jour] d'un poste « peut rester vide » qu'il faut quand même essayer de
+    donner à quelqu'un de l'équipe (une absence sur un poste qu'on remplace, mais jamais par l'intérim).
+    Laisser une de ces places vide coûte plus que quelques cases changées, et moins qu'un intérim ailleurs.
     """
     t0 = time.time()
     mo = Modele(pb)
@@ -734,6 +742,15 @@ def reparer(pb: dict, plan_avant: dict, solutions: int = 3, max_changements: int
     N = mo.niveaux
     obj = (10 ** 7 * _expr(N["jamais_interim"]) + 10 ** 5 * _expr(N["interim"]) + 10 ** 3 * _expr(N["interim_reparti"])
            + 10 ** 4 * nb_chg + _expr(N["heures"]) + 300 * _expr(N["repos_isoles"]) + 50 * _expr(N["weekends"]))
+    if remplacants_dabord:
+        # Toucher un fixe coûte plus qu'une case changée de plus chez un remplaçant, et bien moins qu'un intérim.
+        fixes = {n for n, q in mo.pers.items() if q.get("statut") != "remplacant"}
+        touche = [v for (n, d, p), v in nouveaux.items() if n in fixes]
+        if touche:
+            obj = obj + 15 * 10 ** 3 * sum(touche)
+    vides = [mo.manque[b, d] for b, d in (a_couvrir or []) if (b, d) in mo.manque]
+    if vides:
+        obj = obj + 4 * 10 ** 4 * sum(vides)
     mo.m.minimize(obj)
     mo.indices(plan_avant)
     sorties = []
