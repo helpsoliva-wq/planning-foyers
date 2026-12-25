@@ -226,10 +226,15 @@ def rendez_vous(t: Traducteur, m: Mois, plan_db: dict) -> list[dict]:
             relais = [f"{next(x.prenom for x in t.personnes if x.id == c['personne'])} ({relais_postes[c['poste']]})"
                       for c in plan_db["cases"] if c["jour"] == e["jour"] and c.get("poste") in relais_postes
                       and any(x.id == c["personne"] for x in t.personnes)]
+            sorte = e.get("sorte", "colloque")
+            sur_poste = {c["personne"] for c in plan_db["cases"] if c["jour"] == e["jour"] and c.get("poste") == po.id}
             sortie.append({"jour": e["jour"], "heure": e.get("heure", ""), "poste": po.id, "symbole": po.symbole,
                            "couleur": po.couleur, "personnes": [x.prenom for x in equipe], "tous": False,
-                           "sorte": "colloque", "leger": True, "personnes_ids": [x.id for x in equipe],
-                           "accompagnent": [x.id for x in equipe if x.id in la],
+                           "sorte": sorte, "leger": True, "personnes_ids": [x.id for x in equipe],
+                           # Rendez-vous : c'est la personne qui est avec le résident ce jour-là qui y va.
+                           "tient": [x.prenom for x in t.personnes if x.id in sur_poste],
+                           "accompagnent": [x.id for x in equipe if x.id in la] if sorte == "colloque"
+                           else [x.id for x in t.personnes if x.id in sur_poste],
                            "presents": [x.prenom for x in equipe if x.id in la],
                            "absents": [x.prenom for x in equipe if x.id not in la], "relais": relais,
                            "ok": any(x.id in la for x in equipe)})

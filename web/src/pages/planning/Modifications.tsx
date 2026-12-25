@@ -38,8 +38,22 @@ export function ChoixJours({ e, valeur, onChange, un }: { e: EtatMois; valeur: n
   );
 }
 
-export default function Modification({ genre, e, base, onFermer, onEtat }: { genre: Genre; e: EtatMois; base: string; onFermer: () => void; onEtat: (x: EtatMois) => void }) {
+const NOMS_MOIS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"];
+
+export default function Modification({ genre, e: e0, base: base0, onFermer, onEtat: onEtat0 }: { genre: Genre; e: EtatMois; base: string; onFermer: () => void; onEtat: (x: EtatMois) => void }) {
   const toast = useToast();
+  // Rendez-vous : on peut choisir un autre mois sans quitter la page. `autre` est alors l'état de ce mois-là.
+  const [autre, setAutre] = useState<EtatMois | null>(null);
+  const e = genre === "rdv" && autre ? autre : e0;
+  const racine = base0.replace(/\/mois\/\d+\/\d+$/, "");
+  const base = `${racine}/mois/${e.mois.annee}/${e.mois.mois}`;
+  const onEtat = (x: EtatMois) => { if (!autre) onEtat0(x); };
+  const douzeMois = Array.from({ length: 12 }, (_, k) => { const n = e0.mois.annee * 12 + e0.mois.mois - 1 + k; return { an: Math.floor(n / 12), mo: (n % 12) + 1 }; });
+  async function changerMois(an: number, mo: number) {
+    setJours([]); setErreur("");
+    if (an === e0.mois.annee && mo === e0.mois.mois) { setAutre(null); return; }
+    try { setAutre(await api.get<EtatMois>(`${racine}/mois/${an}/${mo}`)); } catch (x) { setErreur((x as Error).message); }
+  }
   const [personne, setPersonne] = useState<number | "">("");
   const [personne2, setPersonne2] = useState<number | "">("");
   const [jours, setJours] = useState<number[]>([]);
@@ -63,7 +77,7 @@ export default function Modification({ genre, e, base, onFermer, onEtat }: { gen
     besoin: "Certains jours, il faut plus ou moins de monde sur un poste. Exemple : un résident rentre dans sa famille le week-end, il ne faut personne sur son accompagnement. Ou une sortie : il faut 2 personnes au lieu de 1.",
     presence: "Une personne doit travailler un jour précis. Exemple : elle accompagne un résident à un rendez-vous. L'appli s'arrange pour qu'elle soit là, et ajuste le reste. Aucun motif n'est demandé.",
     echange: "Deux personnes échangent leurs journées. L'appli dit tout de suite si la CCT le permet.",
-    rdv: "Un résident a un rendez-vous, ou un colloque rien que pour lui, et il faut le bon accompagnant ce jour-là. Choisissez qui peut l'accompagner : BDM met sur le poste une personne qui peut être là. On n'écrit jamais le motif du rendez-vous.",
+    rdv: "Choisissez le résident, le mois et le jour. BDM vous dit qui est avec lui ce jour-là. Le planning ne bouge pas, et on n'écrit jamais le motif.",
   };
 
   async function chercher() {
@@ -97,11 +111,11 @@ export default function Modification({ genre, e, base, onFermer, onEtat }: { gen
       } catch (x) { setErreur((x as Error).message); }
       return;
     }
-    if (genre === "rdv" && sorte === "colloque") {
+    if (genre === "rdv" && sorte !== "observation") {
       if (poste === "") { setErreur("Choisissez l'accompagnement du résident."); return; }
       try {
-        onEtat(await api.post<EtatMois>(`${base}/colloque_resident`, { poste, jour: jours[0], heure: heureRdv }));
-        toast("Colloque noté. Le planning n'a pas bougé.");
+        onEtat(await api.post<EtatMois>(`${base}/colloque_resident`, { poste, jour: jours[0], heure: heureRdv, sorte }));
+        toast(`${sorte === "rdv" ? "Rendez-vous" : "Colloque"} noté${autre ? ` en ${NOMS_MOIS[e.mois.mois - 1]}` : ""}. Le planning n'a pas bougé.`);
         onFermer();
       } catch (x) { setErreur((x as Error).message); }
       return;
@@ -171,6 +185,7 @@ export default function Modification({ genre, e, base, onFermer, onEtat }: { gen
     ? e.jours.map((j) => ({ jour: j.jour, ids: candidats.filter((l) => e.cases.some((x) => x.personne === l.id && x.jour === j.jour)).map((l) => l.id) }))
         .filter((x) => x.ids.length > 0).sort((a, b) => b.ids.length - a.ids.length || a.jour - b.jour).slice(0, 5)
     : [];
+  const avecLui = jourRdv ? e.lignes.filter((l) => e.cases.some((x) => x.personne === l.id && x.jour === jourRdv && x.poste === poste)) : [];
   const dejaBon = genre === "rdv" && !!jourRdv && accomp.some((i) => e.cases.some((x) => x.personne === i && x.jour === jourRdv && x.poste === poste)) && !(tous && accomp.length > 1);
 
   if (applique && tipee) {
@@ -185,7 +200,7 @@ export default function Modification({ genre, e, base, onFermer, onEtat }: { gen
 
   return (
     <Modale titre={titres[genre]} sous={sous[genre]} onFermer={onFermer} large={!!prop}
-      pied={prop ? <Bouton onClick={() => setProp(null)}>Changer la demande</Bouton> : <><Bouton onClick={onFermer}>Annuler</Bouton><Bouton variante="primary" chargement={!!calcul} onClick={chercher}>{genre === "echange" ? "Échanger" : genre === "rdv" && sorte === "observation" ? "Ajouter au planning" : genre === "rdv" && sorte === "colloque" ? "Noter le colloque" : genre === "rdv" && !e.mois.a_un_plan ? "Enregistrer le rendez-vous" : genre === "rdv" && dejaBon ? "Enregistrer (rien ne bouge)" : "Chercher 3 solutions"}</Bouton></>}>
+      pied={prop ? <Bouton onClick={() => setProp(null)}>Changer la demande</Bouton> : <><Bouton onClick={onFermer}>Annuler</Bouton><Bouton variante="primary" chargement={!!calcul} onClick={chercher}>{genre === "echange" ? "Échanger" : genre === "rdv" && sorte === "observation" ? "Ajouter au planning" : genre === "rdv" && sorte === "colloque" ? "Noter le colloque" : genre === "rdv" ? "Noter le rendez-vous" : "Chercher 3 solutions"}</Bouton></>}>
       {calcul ? (
         <div className="vide"><Loader2 className="spin" size={22} /><div className="mt-8">Le moteur cherche les meilleures réparations, en changeant le moins de cases possible…</div><div className="mt-12" style={{ maxWidth: 320, margin: "12px auto 0" }}><Barre fraction={calcul.fraction} /></div></div>
       ) : prop ? (
@@ -193,7 +208,7 @@ export default function Modification({ genre, e, base, onFermer, onEtat }: { gen
       ) : (
         <div className="grid-2" style={{ alignItems: "start" }}>
           <div className="col gap-16">
-            {genre !== "echange" && e.fautes.length > 0 && (
+            {genre !== "echange" && genre !== "rdv" && e.fautes.length > 0 && (
               <Alerte type="warn">Ce planning a déjà {e.fautes.length} faute{e.fautes.length > 1 ? "s" : ""} (onglet « Contrôle »). Tant qu'elles sont là, l'appli ne peut pas proposer de solution propre. Corrigez-les, ou revenez en arrière avec « Plus », puis « Historique ».</Alerte>
             )}
             {genre === "presence" && (
@@ -277,6 +292,19 @@ export default function Modification({ genre, e, base, onFermer, onEtat }: { gen
                   </Champ>
                 )}
                 {poste !== "" && sorte === "rdv" && (
+                  <Champ label="Qui l'accompagne ?" aide="C'est la personne qui est avec le résident ce jour-là qui va au rendez-vous. Le planning ne bouge pas.">
+                    {!jourRdv ? <span className="muted small">Choisissez le jour à droite.</span>
+                      : !e.mois.a_un_plan ? <span className="small">Ce mois n'est pas encore fait. BDM garde le rendez-vous et vous dira qui accompagne dès que le planning existe.</span> : (
+                        <div className="col gap-8">
+                          {avecLui.length > 0
+                            ? <Alerte type="ok">{avecLui.map((l) => l.prenom).join(" et ")} {avecLui.length > 1 ? "sont" : "est"} avec {posteChoisi?.symbole} ce jour-là : c'est {avecLui.length > 1 ? "eux" : avecLui[0].prenom} qui {avecLui.length > 1 ? "accompagnent" : "accompagne"}.</Alerte>
+                            : <Alerte type="warn">Personne de l'équipe n'est sur {posteChoisi?.symbole} ce jour-là.</Alerte>}
+                          <div className="small"><span className="strong">Font aussi cet accompagnement et travaillent ce jour-là : </span>{candidats.filter((l) => travaille(l) && !avecLui.includes(l)).map((l) => `${l.prenom} (${situation(l).replace("travaille déjà (", "").replace(")", "")})`).join(", ") || "personne d'autre"}</div>
+                        </div>
+                      )}
+                  </Champ>
+                )}
+                {false && (
                   <Champ label="Qui peut accompagner ?" aide="Vous pouvez en choisir plusieurs. BDM vous dit ce que chacun fait déjà ce jour-là.">
                     <div className="col gap-4">
                       {!jourRdv && candidats.length > 0 && <span className="muted small">Choisissez d'abord le jour, à droite : BDM vous montre qui travaille ce jour-là.</span>}
@@ -304,7 +332,7 @@ export default function Modification({ genre, e, base, onFermer, onEtat }: { gen
                     </div>
                   </Champ>
                 )}
-                {accomp.length > 1 && sorte === "rdv" && (
+                {false && accomp.length > 1 && (
                   <Champ label="Il en faut combien ?">
                     <div className="seg" style={{ alignSelf: "flex-start" }}>
                       <button type="button" className={!tous ? "on" : ""} onClick={() => setTous(false)}>Une seule suffit</button>
@@ -312,12 +340,18 @@ export default function Modification({ genre, e, base, onFermer, onEtat }: { gen
                     </div>
                   </Champ>
                 )}
-                {dejaBon && sorte === "rdv" && <Alerte type="ok">C'est déjà bon : une des personnes choisies est sur ce poste ce jour-là. BDM garde le rendez-vous en mémoire.</Alerte>}
+                {false && dejaBon && <Alerte type="ok">C'est déjà bon : une des personnes choisies est sur ce poste ce jour-là. BDM garde le rendez-vous en mémoire.</Alerte>}
               </>
             )}
             {erreur && <Alerte type="danger">{erreur}</Alerte>}
           </div>
-          <Champ label={genre === "presence" ? "Quel jour ?" : genre === "echange" ? "Quel(s) jour(s) échanger ?" : "Quels jours ?"}>
+          <Champ label={genre === "presence" || genre === "rdv" ? "Quel jour ?" : genre === "echange" ? "Quel(s) jour(s) échanger ?" : "Quels jours ?"}>
+            {genre === "rdv" && (
+              <select className="input" style={{ marginBottom: 10, maxWidth: 220 }} value={`${e.mois.annee}-${e.mois.mois}`}
+                onChange={(x) => { const [a, m] = x.target.value.split("-").map(Number); changerMois(a, m); }}>
+                {douzeMois.map((x) => <option key={`${x.an}-${x.mo}`} value={`${x.an}-${x.mo}`}>{NOMS_MOIS[x.mo - 1]} {x.an}</option>)}
+              </select>
+            )}
             <ChoixJours e={e} valeur={jours} onChange={setJours} un={genre === "presence" || genre === "rdv"} />
             {genre === "rdv" && sorte === "colloque" && meilleurs.length > 0 && (
               <div className="col gap-4 mt-12">

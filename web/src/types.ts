@@ -170,7 +170,7 @@ export type EtatMois = {
   manques: { jour: number; poste: number; nombre: number; symbole: string }[];
   exceptions: { genre?: string; poste: number; jour: number; nombre?: number }[];
   observations: { jour: number; nom: string; heure: string }[];
-  rendez_vous: { sorte: "rdv" | "colloque"; jour: number; heure: string; poste: number; symbole: string; couleur: string; personnes: string[]; personnes_ids: number[]; accompagnent: number[]; leger?: boolean; absents?: string[]; relais?: string[]; tous: boolean; presents: string[]; ok: boolean }[];
+  rendez_vous: { sorte: "rdv" | "colloque"; jour: number; heure: string; poste: number; symbole: string; couleur: string; personnes: string[]; personnes_ids: number[]; accompagnent: number[]; leger?: boolean; tient?: string[]; absents?: string[]; relais?: string[]; tous: boolean; presents: string[]; ok: boolean }[];
   fautes: Faute[];
   alertes: Faute[];
   mesures: Record<string, number>;

@@ -756,3 +756,16 @@ def test_ce_qui_a_change(client, maison):
     h = liste[0]
     assert h["mois"] == 2 and h["cases"] == 1 and h["detail"][0]["jour"] == c["jour"] and h["detail"][0]["apres"] is None
     assert {x["mois"] for x in liste} >= {2}
+
+
+def test_rendez_vous_simple(client, maison):
+    """Le rendez-vous simple : noté sans toucher au planning ; c'est la personne sur le poste ce jour-là qui accompagne."""
+    base = f"/api/maisons/{maison['id']}/mois/2027/2"
+    ab = next(p["id"] for p in maison["postes"] if p["symbole"] == "AB")
+    avant = client.get(base).json()
+    c = next(x for x in avant["cases"] if x.get("poste") == ab)
+    e = client.post(f"{base}/colloque_resident", json={"poste": ab, "jour": c["jour"], "heure": "10:30", "sorte": "rdv"}).json()
+    assert e["cases"] == avant["cases"]
+    r = next(x for x in e["rendez_vous"] if x.get("leger") and x["jour"] == c["jour"])
+    assert r["sorte"] == "rdv" and c["personne"] in r["accompagnent"] and r["tient"]
+    client.delete(f"{base}/rdv?jour={c['jour']}&poste={ab}")

@@ -931,9 +931,10 @@ def poser_colloque_resident(mid: int, an: int, mo: int, d: dict = Body(...), u: 
     heure = heure if len(heure) == 5 and heure[2] == ":" and heure.replace(":", "").isdigit() else ""
     avant = service.instantane(x)
     x.exceptions = [e for e in (x.exceptions or []) if not (e.get("rdv") and e.get("poste") == po.id and e.get("jour") == jour)]
-    x.exceptions = x.exceptions + [{"genre": "note", "rdv": True, "sorte": "colloque", "leger": True, "poste": po.id,
+    sorte = "rdv" if d.get("sorte") == "rdv" else "colloque"
+    x.exceptions = x.exceptions + [{"genre": "note", "rdv": True, "sorte": sorte, "leger": True, "poste": po.id,
                                     "jour": jour, "heure": heure}]
-    service.noter(s, x, u.email, f"Colloque pour le résident de {po.symbole} le {jour}", avant)
+    service.noter(s, x, u.email, f"{'Rendez-vous du' if sorte == 'rdv' else 'Colloque pour le'} résident de {po.symbole} le {jour}", avant)
     s.commit()
     return service.etat(s, m, x)
 
