@@ -22,6 +22,7 @@ export type Preferences = {
   bloc_repos?: { jours: number; repos: number } | null;
   bloc_libre?: { jours: number; fois: number } | null;
   jamais_meme_poste_de_suite?: boolean;
+  part_max?: number;           // 100 = peut faire très souvent le même accompagnement
   memes_jours?: number[];
 };
 

@@ -359,7 +359,46 @@ def generer(s: Session, maison: Maison, m: Mois, qui: str, garder_verrous: bool 
     m.infos = {**(m.infos or {}), "duree": res.get("duree"), "niveaux": res.get("niveaux", []),
                "genere_le": maintenant().isoformat(timespec="seconds"), "origine": "genere"}
     noter(s, m, qui, "Planning généré", avant)
-    return {"statut": "OK", "duree": res.get("duree")}
+    return {"statut": "OK", "duree": res.get("duree"), "suite": recoller_suivant(s, maison, m, qui)}
+
+
+def recoller_suivant(s: Session, maison: Maison, m: Mois, qui: str) -> dict | None:
+    """
+    Un mois vient d'être refait : le mois d'après, s'il est déjà fait, peut avoir des fautes à la jonction (3 week-ends
+    de suite, jours d'affilée, repos). On le répare tout seul, en changeant le moins de cases possible.
+    """
+    an, mo = (m.annee + 1, 1) if m.mois == 12 else (m.annee, m.mois + 1)
+    # Sans envoi anticipé à la base : le mois recalculé est déjà à jour en mémoire (même objet), et un envoi avant la
+    # fin du calcul peut être perdu quand la base n'a qu'une connexion (essais).
+    with s.no_autoflush:
+        x = s.scalar(select(Mois).where(Mois.maison_id == maison.id, Mois.annee == an, Mois.mois == mo))
+        if x is None or not (x.plan or {}).get("cases"):
+            return None
+        t = traducteur(s, maison, x)
+    nom = f"{MOIS[mo - 1]} {an}"
+    res, _ = controle(t, x.plan)
+    n = len(res["fautes"])
+    if not n:
+        return None
+    if x.etat == "valide":
+        return {"mois": nom, "annee": an, "numero": mo, "fautes": n, "corrige": False, "valide": True}
+    try:
+        sols = appeler(maison, "reparer", {"probleme": t.probleme(x.plan, x.verrous), "plan": t.plan_vers_moteur(x.plan),
+                                           "solutions": 1, "temps": 15, "max_changements": 10}, delai=60)
+    except Exception:                            # la réparation est un plus : le mois recalculé reste acquis
+        sols = []
+    for sol in sols or []:
+        plan_db = t.fusionner_details(t.plan_vers_db(sol), x.plan)
+        r2, _ = controle(t, plan_db)
+        if not r2["fautes"]:
+            avant = instantane(x)
+            ancien = x.plan
+            x.plan = plan_db
+            with s.no_autoflush:
+                liste = liste_tipee(s, maison, x, ancien, plan_db)
+            noter(s, x, qui, f"Ajusté tout seul après le recalcul de {MOIS[m.mois - 1]}", avant, liste["changements"])
+            return {"mois": nom, "annee": an, "numero": mo, "fautes": n, "corrige": True, "cases": len(liste["changements"])}
+    return {"mois": nom, "annee": an, "numero": mo, "fautes": n, "corrige": False}
 
 
 FAMILLES = {

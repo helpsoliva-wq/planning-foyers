@@ -34,6 +34,7 @@ REGLAGES_DEFAUT: dict = {
     "fixes_max_weekend": None,         # fixes au travail le même week-end, au plus (souhaité)
     "meme_poste_weekend": True,        # même poste le samedi et le dimanche (souhaité)
     "variete": True,                   # tourner entre ses postes (souhaité)
+    "variete_part_max": 60,            # au plus 60 % de ses accompagnements du mois sur le même poste (règle forte)
     "marge_basse": 6 * H,              # un fixe peut finir jusqu'à 6 h sous son objectif sans pénalité
     "tolerance_haute": 0,              # minutes permises au-dessus du dû (0 = jamais au-dessus de son « À faire »)
     "retour_solde": True,              # ramener le solde tipee vers zéro avant la fin d'année ou de contrat
@@ -461,6 +462,9 @@ class Traducteur:
                        and next(po for po in self.postes if po.id == x).type != "court"]
                 if len(var) > 1:
                     q["variete"] = sorted(var)
+                    part = int(pref.get("part_max") or r["variete_part_max"] or 0)
+                    if 0 < part < 100:
+                        q["part_max"] = part
             if not fixe:
                 q["semaine_max"] = r["semaine_max_remplacant"]
                 q["semaine_mode"] = r["semaine_mode_remplacant"]

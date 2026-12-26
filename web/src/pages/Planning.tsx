@@ -75,7 +75,7 @@ export default function Planning() {
         : await api.post<{ travail: number }>(`${base}/generer`, { garder_verrous: true });
       arrete.current = false;
       setGen({ travail, fraction: 0, prevu: 0, ecoule: 0 });
-      type Fin = { statut: string; blocages?: string[]; duree?: number; faits?: string[]; gardes?: string[]; bloque?: string; en_cours?: string; rang?: number; nombre?: number };
+      type Fin = { suite?: { mois: string; fautes: number; corrige: boolean; valide?: boolean; cases?: number } | null; statut: string; blocages?: string[]; duree?: number; faits?: string[]; gardes?: string[]; bloque?: string; en_cours?: string; rang?: number; nombre?: number };
       const r = await attendreTravail<Fin>(travail, (f, t) => setGen({
         travail, fraction: f, prevu: t.duree_prevue, ecoule: t.ecoule,
         etape: t.resultat?.en_cours ? `${t.resultat.en_cours} (mois ${t.resultat.rang} sur ${t.resultat.nombre})` : undefined,
@@ -89,7 +89,8 @@ export default function Planning() {
         toast(faits.length ? `${faits.length} mois faits : ${faits.join(", ")}. Chaque mois reste modifiable.${dejaFaits}` : `Rien à faire.${dejaFaits}`);
         setOnglet("grille");
       } else {
-        toast(`Planning généré en ${Math.round(r.duree ?? 0)} secondes. Contrôle refait.`);
+        const su = r.suite;
+        toast(`Planning généré en ${Math.round(r.duree ?? 0)} secondes. Contrôle refait.${su ? (su.corrige ? ` ${su.mois} a été ajusté tout seul (${su.cases} case${(su.cases ?? 0) > 1 ? "s" : ""}) pour rester à 0 faute.` : ` Attention : ${su.mois} a maintenant ${su.fautes} faute${su.fautes > 1 ? "s" : ""} à la jonction. Ouvrez ${su.mois} et cliquez « Recalculer ».`) : ""}`, !!su && !su.corrige);
         setOnglet("grille");
       }
       await charger();

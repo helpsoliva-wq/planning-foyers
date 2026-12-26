@@ -206,6 +206,7 @@ function Particularites({ personne, autres, onFermer, onChange }: { personne: Pe
             </div>
           </Champ>
         </div>
+        <label className="check"><input type="checkbox" checked={pr.part_max === 100} onChange={(e) => setPr({ part_max: e.target.checked ? 100 : undefined })} />Peut faire très souvent le même accompagnement (sinon BDM varie : pas plus de 6 fois sur 10 le même)</label>
         <label className="check"><input type="checkbox" checked={!!pr.jamais_meme_poste_de_suite} onChange={(e) => setPr({ jamais_meme_poste_de_suite: e.target.checked || undefined })} />Jamais le même poste deux jours de suite</label>
         <Champ label="Mêmes jours qu'une autre personne (trajets)" aide="Souhait, tenu au mieux.">
           <select className="input" value={pr.memes_jours?.[0] ?? ""} onChange={(e) => setPr({ memes_jours: e.target.value ? [Number(e.target.value)] : undefined })}>

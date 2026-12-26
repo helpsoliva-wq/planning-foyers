@@ -26,7 +26,7 @@ CLES_PERMISES = frozenset({
     "statut", "absences", "deja_compte", "heures", "max", "min", "fenetre", "cible", "cibles_postes",
     "jours_semaine_impossibles", "poses", "poste", "requis", "max_affilee", "max_longs_affilee",
     "weekends", "entier", "bloc_repos", "repos", "bloc_libre", "fois", "jamais_de_suite", "memes_jours",
-    "comparaisons", "plus", "moins", "quotas", "min_souhaite", "variete", "semaine_max", "semaine_mode",
+    "comparaisons", "plus", "moins", "quotas", "min_souhaite", "variete", "part_max", "semaine_max", "semaine_mode",
     "quota_annee_reste", "plafond_rythme", "avant", "j",
     # la maison
     "meme_poste_weekend", "interim_max_jour", "fixes_max_weekend", "interim_max_poste_mois",

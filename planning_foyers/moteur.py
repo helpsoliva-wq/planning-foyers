@@ -525,6 +525,19 @@ class Modele:
                         v = self.ent(0, 31, f"var_{n}_{p}_{r}")
                         self.m.add(v >= cnt.get(p, 0) - cnt.get(r, 0) - 1)
                         self.cout("variete", 4, v)
+            # pas toujours le même accompagnement : au-delà de `part_max` % de ses accompagnements du mois sur un
+            # seul poste (une case de tolérance), chaque case en trop coûte, au niveau des week-ends (donc avant le
+            # confort, mais jamais au prix d'un intérim ni des heures).
+            part = q.get("part_max")
+            if part and len(var) > 1:
+                tot = sum(cnt.get(r, 0) for r in var)
+                if not self.const(tot):
+                    for p in var:
+                        if self.const(cnt.get(p, 0)):
+                            continue
+                        v = self.ent(0, 31, f"part_{n}_{p}")
+                        self.m.add(100 * v >= 100 * cnt[p] - int(part) * tot - 100)
+                        self.cout("weekends", 6, v)
             for p, cible in q.get("cibles_postes", {}).items():
                 c = cnt.get(int(p), 0)
                 v = self.ent(0, 31, f"cib_{n}_{p}")
