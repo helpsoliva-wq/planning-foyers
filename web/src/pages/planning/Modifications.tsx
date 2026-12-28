@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { ArrowRight, CheckCircle2, Copy, Loader2 } from "lucide-react";
 import { api, attendreTravail } from "../../api";
 import { Alerte, Badge, Barre, Bouton, Champ, Modale, useToast } from "../../components/ui";
@@ -40,18 +40,21 @@ export function ChoixJours({ e, valeur, onChange, un }: { e: EtatMois; valeur: n
 
 const NOMS_MOIS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"];
 
-export default function Modification({ genre, e: e0, base: base0, onFermer, onEtat: onEtat0 }: { genre: Genre; e: EtatMois; base: string; onFermer: () => void; onEtat: (x: EtatMois) => void }) {
+export default function Modification({ genre, e: e0, base: base0, onFermer: onFermer0, onEtat: onEtat0, onMois }: { genre: Genre; e: EtatMois; base: string; onFermer: () => void; onEtat: (x: EtatMois) => void; onMois?: (an: number, mo: number) => void }) {
   const toast = useToast();
-  // Rendez-vous : on peut choisir un autre mois sans quitter la page. `autre` est alors l'état de ce mois-là.
+  // On peut choisir un autre mois sans quitter la fenêtre. `autre` est alors l'état de ce mois-là.
   const [autre, setAutre] = useState<EtatMois | null>(null);
-  const e = genre === "rdv" && autre ? autre : e0;
+  const e = autre ?? e0;
+  const touche = useRef<{ an: number; mo: number } | null>(null);
   const racine = base0.replace(/\/mois\/\d+\/\d+$/, "");
   const base = `${racine}/mois/${e.mois.annee}/${e.mois.mois}`;
-  const onEtat = (x: EtatMois) => { if (!autre) onEtat0(x); };
+  const onEtat = (x: EtatMois) => { if (autre) { setAutre(x); touche.current = { an: x.mois.annee, mo: x.mois.mois }; if (x.mois.annee === e0.mois.annee && x.mois.mois === e0.mois.mois) onEtat0(x); } else onEtat0(x); };
+  // Si on a changé un autre mois, on montre ce mois-là en fermant.
+  const onFermer = () => { onFermer0(); if (touche.current) onMois?.(touche.current.an, touche.current.mo); };
   const douzeMois = Array.from({ length: 12 }, (_, k) => { const n = e0.mois.annee * 12 + e0.mois.mois - 1 + k; return { an: Math.floor(n / 12), mo: (n % 12) + 1 }; });
   async function changerMois(an: number, mo: number) {
-    setJours([]); setErreur("");
-    if (an === e0.mois.annee && mo === e0.mois.mois) { setAutre(null); return; }
+    setJours([]); setErreur(""); setProp(null);
+    if (an === e0.mois.annee && mo === e0.mois.mois && !touche.current) { setAutre(null); return; }
     try { setAutre(await api.get<EtatMois>(`${racine}/mois/${an}/${mo}`)); } catch (x) { setErreur((x as Error).message); }
   }
   const [personne, setPersonne] = useState<number | "">("");
@@ -346,8 +349,8 @@ export default function Modification({ genre, e: e0, base: base0, onFermer, onEt
             {erreur && <Alerte type="danger">{erreur}</Alerte>}
           </div>
           <Champ label={genre === "presence" || genre === "rdv" ? "Quel jour ?" : genre === "echange" ? "Quel(s) jour(s) échanger ?" : "Quels jours ?"}>
-            {genre === "rdv" && (
-              <select className="input" style={{ marginBottom: 10, maxWidth: 220 }} value={`${e.mois.annee}-${e.mois.mois}`}
+            {(
+              <select className="input" aria-label="Quel mois ?" style={{ marginBottom: 10, maxWidth: 220 }} value={`${e.mois.annee}-${e.mois.mois}`}
                 onChange={(x) => { const [a, m] = x.target.value.split("-").map(Number); changerMois(a, m); }}>
                 {douzeMois.map((x) => <option key={`${x.an}-${x.mo}`} value={`${x.an}-${x.mo}`}>{NOMS_MOIS[x.mo - 1]} {x.an}</option>)}
               </select>

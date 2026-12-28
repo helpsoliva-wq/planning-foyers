@@ -297,3 +297,7 @@ textarea.input { height: auto; padding: 8px 10px; resize: vertical; }
 /* « J'ai déjà mon planning » : la zone où l'on colle la grille */
 .coller-zone { width: 100%; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; white-space: pre; overflow: auto; line-height: 1.5; height: auto; padding: 10px 12px; }
 .exemple-grille { margin: 0; padding: 10px 12px; background: var(--surface-2); border: 1px dashed var(--line-2); border-radius: 8px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; color: var(--ink-2); overflow: auto; }
+
+/* Titre du mois : une liste pour aller directement à un autre mois */
+.mois-direct { font: inherit; color: inherit; background: transparent; border: 1px solid transparent; border-radius: 10px; padding: 2px 8px; text-transform: capitalize; cursor: pointer; text-align: center; text-align-last: center; max-width: 100%; }
+.mois-direct:hover, .mois-direct:focus { border-color: var(--line, #d9dee7); outline: none; }

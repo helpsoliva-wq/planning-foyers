@@ -149,7 +149,12 @@ export default function Planning() {
         <div>
           <div className="row">
             <button className="btn btn-ghost icon-btn" onClick={() => nav(`/m/${maison.id}/mois/${pa}/${pm}`)} aria-label="Mois d'avant"><ChevronLeft size={18} /></button>
-            <h1 style={{ textTransform: "capitalize", minWidth: 190, textAlign: "center" }}>{MOIS[mois - 1]} {annee}</h1>
+            <h1 style={{ minWidth: 190, textAlign: "center" }}>
+              <select className="mois-direct" aria-label="Aller directement à un mois" value={`${annee}-${mois}`}
+                onChange={(x) => { const [a, m] = x.target.value.split("-"); nav(`/m/${maison.id}/mois/${a}/${m}`); }}>
+                {[annee - 1, annee, annee + 1].map((a) => <optgroup key={a} label={String(a)}>{MOIS.map((n, k) => <option key={k} value={`${a}-${k + 1}`}>{n} {a}</option>)}</optgroup>)}
+              </select>
+            </h1>
             <button className="btn btn-ghost icon-btn" onClick={() => nav(`/m/${maison.id}/mois/${sa}/${sm}`)} aria-label="Mois suivant"><ChevronRight size={18} /></button>
           </div>
           <div className="row-wrap mt-8">
@@ -295,7 +300,7 @@ export default function Planning() {
       {vacances && <ModaleVacances maisonId={maison.id} personnes={e.lignes.map((l) => ({ id: l.id, nom: l.nom }))}
         accompagnements={e.postes.filter((p) => p.type === "accompagnement").map((p) => ({ id: p.id, symbole: p.symbole }))}
         du0={`${annee}-${String(mois).padStart(2, "0")}-01`} onFermer={() => setVacances(false)} onFait={charger} />}
-      {modif && <Modification genre={modif} e={e} base={base} onFermer={() => setModif(null)} onEtat={setE} />}
+      {modif && <Modification genre={modif} e={e} base={base} onFermer={() => setModif(null)} onEtat={setE} onMois={(a, m) => nav(`/m/${maison.id}/mois/${a}/${m}`)} />}
       {changes && <CeQuiAChange maisonId={maison.id} annee={annee} mois={mois} onFermer={() => setChanges(false)} />}
       {gen && (
         <Modale titre="Le moteur construit le planning" sous="Il cherche, parmi des milliards de plannings, celui qui respecte toutes les règles, priorité par priorité." onFermer={arreterCalcul}
