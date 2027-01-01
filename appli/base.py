@@ -45,7 +45,7 @@ class Connexion(Base):
     __tablename__ = "connexions"
     id: Mapped[int] = mapped_column(primary_key=True)
     utilisateur_id: Mapped[int] = mapped_column(ForeignKey("utilisateurs.id", ondelete="CASCADE"))
-    jeton: Mapped[str] = mapped_column(String(128), unique=True, index=True)
+    jeton: Mapped[str] = mapped_column(String(128), unique=True, index=True)      # l'empreinte du jeton, jamais le jeton
     code: Mapped[str] = mapped_column(String(128), default="")      # empreinte du code e-mail, vide une fois confirmé
     essais: Mapped[int] = mapped_column(Integer, default=0)
     confirmee: Mapped[bool] = mapped_column(Boolean, default=False)

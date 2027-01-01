@@ -216,6 +216,7 @@ function Particularites({ personne, autres, onFermer, onChange }: { personne: Pe
         </Champ>
         <Champ label="Remarques" aide="Jamais envoyées au calcul. Elles s'affichent en rappel pendant l'ajustement, à appliquer à la main. Aucune donnée de santé.">
           <textarea className="input" rows={3} value={personne.remarques} onChange={(e) => onChange({ remarques: e.target.value })} placeholder="Préfère les blocs, n'aime pas le dimanche…" />
+          <div className="tiny muted mt-4">N'écrivez jamais rien sur la santé ni sur la vie privée. Seule la personne qui règle la maison lit ces remarques.</div>
         </Champ>
       </div>
     </Modale>

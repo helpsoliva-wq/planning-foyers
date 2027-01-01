@@ -104,7 +104,7 @@ SANS_DOUBLE = ("/api/moi", "/api/deconnexion")
 def utilisateur(requete: Request, pf_session: Optional[str] = Cookie(default=None), s: Session = Depends(db)) -> Utilisateur:
     if not pf_session:
         raise HTTPException(401, "Connectez-vous.")
-    c = s.scalar(select(Connexion).where(Connexion.jeton == pf_session))
+    c = s.scalar(select(Connexion).where(Connexion.jeton == _empreinte_lien(pf_session)))
     if not c or not c.confirmee or c.expire_le < maintenant():
         raise HTTPException(401, "Connectez-vous.")
     u = s.get(Utilisateur, c.utilisateur_id)
@@ -171,19 +171,19 @@ def _cookie(reponse: Response, valeur: str, duree: dt.timedelta):
 def _ouvrir(s: Session, u: Utilisateur, reponse: Response) -> dict:
     j = jeton()
     if u.double_secret:                 # le code de l'appli d'authentification
-        s.add(Connexion(utilisateur_id=u.id, jeton=j, code="appli", confirmee=False, expire_le=maintenant() + DUREE_CODE))
+        s.add(Connexion(utilisateur_id=u.id, jeton=_empreinte_lien(j), code="appli", confirmee=False, expire_le=maintenant() + DUREE_CODE))
         s.commit()
         _cookie(reponse, j, DUREE_CODE)
         return {"code_requis": True, "par": "appli"}
     if config.CODE_PAR_EMAIL:
         c = code()
-        s.add(Connexion(utilisateur_id=u.id, jeton=j, code=empreinte_code(c), confirmee=False,
+        s.add(Connexion(utilisateur_id=u.id, jeton=_empreinte_lien(j), code=empreinte_code(c), confirmee=False,
                         expire_le=maintenant() + DUREE_CODE))
         s.commit()
         envoyer_code(u.email, c)
         _cookie(reponse, j, DUREE_CODE)
         return {"code_requis": True, "par": "email"}
-    s.add(Connexion(utilisateur_id=u.id, jeton=j, confirmee=True, expire_le=maintenant() + DUREE_SESSION))
+    s.add(Connexion(utilisateur_id=u.id, jeton=_empreinte_lien(j), confirmee=True, expire_le=maintenant() + DUREE_SESSION))
     s.commit()
     _cookie(reponse, j, DUREE_SESSION)
     return {"code_requis": False}
@@ -229,7 +229,7 @@ def connexion(reponse: Response, requete: Request, d: dict = Body(...), s: Sessi
 @app.post("/api/connexion/code")
 def connexion_code(reponse: Response, d: dict = Body(...), pf_session: Optional[str] = Cookie(default=None),
                    s: Session = Depends(db)):
-    c = s.scalar(select(Connexion).where(Connexion.jeton == (pf_session or "")))
+    c = s.scalar(select(Connexion).where(Connexion.jeton == _empreinte_lien(pf_session or "")))
     if not c or c.confirmee or c.expire_le < maintenant() or c.essais >= 5:
         raise service.ErreurMetier("Ce code a expiré. Reconnectez-vous.")
     c.essais += 1
@@ -245,13 +245,13 @@ def connexion_code(reponse: Response, d: dict = Body(...), pf_session: Optional[
         raise service.ErreurMetier("Code incorrect.")
     c.confirmee, c.code, c.expire_le = True, "", maintenant() + DUREE_SESSION
     s.commit()
-    _cookie(reponse, c.jeton, DUREE_SESSION)
+    _cookie(reponse, pf_session, DUREE_SESSION)
     return {"ok": True}
 
 
 @app.post("/api/deconnexion")
 def deconnexion(reponse: Response, pf_session: Optional[str] = Cookie(default=None), s: Session = Depends(db)):
-    c = s.scalar(select(Connexion).where(Connexion.jeton == (pf_session or "")))
+    c = s.scalar(select(Connexion).where(Connexion.jeton == _empreinte_lien(pf_session or "")))
     if c:
         u = s.get(Utilisateur, c.utilisateur_id)
         if u:
