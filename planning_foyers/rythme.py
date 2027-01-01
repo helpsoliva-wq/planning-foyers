@@ -11,12 +11,13 @@ Tout est en minutes entières.
 from __future__ import annotations
 
 
-def plafond_du_mois(quota_annee: int, deja_fait: int, mois_restants: int, volume_voulu: int | None = None) -> dict:
+def plafond_du_mois(quota_annee: int, deja_fait: int, mois_restants, volume_voulu: int | None = None) -> dict:
     """
     quota_annee   : minutes permises sur l'année ;
     deja_fait     : minutes déjà faites depuis le 1er janvier (mois en cours non compris) ;
     mois_restants : mois que la personne compte encore travailler cette année, mois en cours compris
-                    (9 si elle prévoit 3 mois sans travailler) ;
+                    (9 si elle prévoit 3 mois sans travailler ; une fraction est permise, par exemple
+                    8,5 si un des mois est à moitié en vacances) ;
     volume_voulu  : ce qu'elle aimerait faire ce mois.
 
     Rend le plafond du mois, et un message à afficher : "ok", "attention" ou "plafonne".

@@ -71,3 +71,23 @@ def test_presence_requise(mois):
     sol = reparer(pb2, plan)
     verifier(pb2, plan, sol, time.time() - t)
     assert any(c["personne"] == 6 and c["jour"] == libres[0] for c in sol[0]["cases"])
+
+
+def test_les_remplacants_d_abord(mois):
+    """Avec « les remplaçants d'abord », on ne touche pas plus de fixes que sans, et le planning reste sans faute."""
+    pb, plan = mois
+    fixes = {q["id"] for q in pb["personnes"] if q.get("statut") != "remplacant"}
+    avant = {(c["personne"], c["jour"]): c["poste"] for c in plan["cases"]}
+
+    def fixes_touches(sol):
+        return sum(1 for c in sol["cases"] if c["personne"] in fixes and avant.get((c["personne"], c["jour"])) != c["poste"])
+
+    for personne, jours in ((3, None), (4, list(range(15, 18)))):
+        jours = jours or [jour_travaille(plan, personne, 10)]
+        pb2 = declarer_absence(pb, plan, personne, jours)
+        sans = reparer(pb2, plan, solutions=1, max_changements=10)
+        avec = reparer(pb2, plan, solutions=1, max_changements=10, remplacants_dabord=True)
+        assert sans and avec
+        assert controler(pb2, avec[0])["fautes"] == []
+        assert avec[0]["interim"] <= sans[0]["interim"]              # jamais plus d'intérim pour épargner un fixe
+        assert fixes_touches(avec[0]) <= fixes_touches(sans[0])

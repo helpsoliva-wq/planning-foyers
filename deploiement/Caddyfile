@@ -1,0 +1,6 @@
+# Le certificat HTTPS est demandé et renouvelé tout seul (Let's Encrypt).
+{$BDM_DOMAINE} {
+	encode gzip
+	header Strict-Transport-Security "max-age=31536000; includeSubDomains"
+	reverse_proxy bdm:8000
+}
