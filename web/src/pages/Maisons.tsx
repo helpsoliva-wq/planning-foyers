@@ -34,6 +34,7 @@ export default function Maisons() {
         <Logo taille={34} />
         <h1 className="grow">BDM</h1>
         <span className="muted small">{moi?.email}</span>
+        <Bouton variante="ghost" taille="sm" onClick={() => nav("/double")}>Double connexion{moi?.double ? " : activée" : ""}</Bouton>
         <Bouton variante="ghost" taille="sm" icone={<LogOut size={15} />} onClick={async () => { await api.post("/deconnexion"); await recharger(); nav("/connexion"); }}>Se déconnecter</Bouton>
       </div>
       {maisons.length > 0 && (

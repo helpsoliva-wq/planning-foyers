@@ -28,7 +28,8 @@ from .anonymat import FuiteDeNom
 from .base import Acces, Connexion, Historique, Invitation, JournalAcces, Maison, Mois, Personne, Poste, Travail, Utilisateur, maintenant, session
 from .feries import feries_vaud
 from .phrases import JOURS_COURTS, MOIS
-from .securite import (DUREE_CODE, DUREE_SESSION, code, empreinte, empreinte_code, envoyer_code, jeton,
+from .securite import (DUREE_CODE, DUREE_SESSION, code, empreinte, empreinte_code, envoyer_code, jeton, lien_double,
+                       pas_du_code, secret_double,
                        verifier_mot_de_passe)
 from .traduction import PRIORITES_DEFAUT, REGLAGES_DEFAUT, a_faire_calcule, parts_des_mois, reglages, valeur_jour
 from .traduction import feries as feries_du_mois_maison
@@ -96,7 +97,11 @@ def db():
         yield s
 
 
-def utilisateur(pf_session: Optional[str] = Cookie(default=None), s: Session = Depends(db)) -> Utilisateur:
+# Ce qu'on peut faire avant d'avoir réglé sa double connexion, quand elle est obligatoire.
+SANS_DOUBLE = ("/api/moi", "/api/deconnexion")
+
+
+def utilisateur(requete: Request, pf_session: Optional[str] = Cookie(default=None), s: Session = Depends(db)) -> Utilisateur:
     if not pf_session:
         raise HTTPException(401, "Connectez-vous.")
     c = s.scalar(select(Connexion).where(Connexion.jeton == pf_session))
@@ -115,6 +120,8 @@ def utilisateur(pf_session: Optional[str] = Cookie(default=None), s: Session = D
     if not c.vue_le or ici - c.vue_le > dt.timedelta(minutes=1):
         c.vue_le = ici
         s.commit()
+    if config.DOUBLE_OBLIGATOIRE and not u.double_secret and not requete.url.path.startswith(SANS_DOUBLE):
+        raise HTTPException(403, "Réglez d'abord votre double connexion.")
     return u
 
 
@@ -163,6 +170,11 @@ def _cookie(reponse: Response, valeur: str, duree: dt.timedelta):
 
 def _ouvrir(s: Session, u: Utilisateur, reponse: Response) -> dict:
     j = jeton()
+    if u.double_secret:                 # le code de l'appli d'authentification
+        s.add(Connexion(utilisateur_id=u.id, jeton=j, code="appli", confirmee=False, expire_le=maintenant() + DUREE_CODE))
+        s.commit()
+        _cookie(reponse, j, DUREE_CODE)
+        return {"code_requis": True, "par": "appli"}
     if config.CODE_PAR_EMAIL:
         c = code()
         s.add(Connexion(utilisateur_id=u.id, jeton=j, code=empreinte_code(c), confirmee=False,
@@ -170,7 +182,7 @@ def _ouvrir(s: Session, u: Utilisateur, reponse: Response) -> dict:
         s.commit()
         envoyer_code(u.email, c)
         _cookie(reponse, j, DUREE_CODE)
-        return {"code_requis": True}
+        return {"code_requis": True, "par": "email"}
     s.add(Connexion(utilisateur_id=u.id, jeton=j, confirmee=True, expire_le=maintenant() + DUREE_SESSION))
     s.commit()
     _cookie(reponse, j, DUREE_SESSION)
@@ -221,7 +233,14 @@ def connexion_code(reponse: Response, d: dict = Body(...), pf_session: Optional[
     if not c or c.confirmee or c.expire_le < maintenant() or c.essais >= 5:
         raise service.ErreurMetier("Ce code a expiré. Reconnectez-vous.")
     c.essais += 1
-    if empreinte_code((d.get("code") or "").strip()) != c.code:
+    if c.code == "appli":
+        u = s.get(Utilisateur, c.utilisateur_id)
+        pas = pas_du_code(u.double_secret or "", d.get("code") or "") if u else None
+        if pas is None or (u.double_pas is not None and pas <= u.double_pas):
+            s.commit()
+            raise service.ErreurMetier("Code incorrect.")
+        u.double_pas = pas
+    elif empreinte_code((d.get("code") or "").strip()) != c.code:
         s.commit()
         raise service.ErreurMetier("Code incorrect.")
     c.confirmee, c.code, c.expire_le = True, "", maintenant() + DUREE_SESSION
@@ -258,7 +277,42 @@ def moi(u: Utilisateur = Depends(utilisateur), s: Session = Depends(db)):
     maisons = [{"id": a.maison.id, "nom": a.maison.nom, "questionnaire_etape": a.maison.questionnaire_etape,
                 "peut_regler": a.role != "invite"}
                for a in s.scalars(select(Acces).where(Acces.utilisateur_id == u.id)).all()]
-    return {"email": u.email, "nom": u.nom, "maisons": maisons, "inscription_ouverte": INSCRIPTION_OUVERTE}
+    return {"email": u.email, "nom": u.nom, "maisons": maisons, "inscription_ouverte": INSCRIPTION_OUVERTE,
+            "double": bool(u.double_secret), "double_obligatoire": config.DOUBLE_OBLIGATOIRE}
+
+
+@app.post("/api/moi/double/preparer")
+def double_preparer(u: Utilisateur = Depends(utilisateur), s: Session = Depends(db)):
+    """Donne le secret à entrer dans l'appli d'authentification. Rien n'est activé avant le premier bon code."""
+    if u.double_secret:
+        raise service.ErreurMetier("La double connexion est déjà activée.")
+    if not u.double_attente:            # demandé deux fois : la même clé, pour que l'écran et la base soient d'accord
+        u.double_attente = secret_double()
+        s.commit()
+    return {"secret": u.double_attente, "lien": lien_double(u.double_attente, u.email)}
+
+
+@app.post("/api/moi/double/activer")
+def double_activer(d: dict = Body(...), u: Utilisateur = Depends(utilisateur), s: Session = Depends(db)):
+    pas = pas_du_code(u.double_attente or "", d.get("code") or "")
+    if pas is None:
+        raise service.ErreurMetier("Code incorrect. Regardez le code à 6 chiffres affiché maintenant dans votre appli.")
+    u.double_secret, u.double_attente, u.double_pas = u.double_attente, None, pas
+    noter_acces(s, u.email, "double_on")
+    s.commit()
+    return {"ok": True}
+
+
+@app.post("/api/moi/double/retirer")
+def double_retirer(d: dict = Body(...), u: Utilisateur = Depends(utilisateur), s: Session = Depends(db)):
+    if config.DOUBLE_OBLIGATOIRE:
+        raise service.ErreurMetier("La double connexion est obligatoire ici.")
+    if not verifier_mot_de_passe(d.get("mot_de_passe") or "", u.mot_de_passe):
+        raise service.ErreurMetier("Mot de passe incorrect.")
+    u.double_secret, u.double_attente, u.double_pas = None, None, None
+    noter_acces(s, u.email, "double_off")
+    s.commit()
+    return {"ok": True}
 
 
 # ---------------------------------------------------------------------------------------- maison

@@ -14,6 +14,7 @@ export default function Auth({ mode }: { mode: "connexion" | "inscription" }) {
   const [mdp, setMdp] = useState("");
   const [code, setCode] = useState("");
   const [etape, setEtape] = useState<"form" | "code">("form");
+  const [par, setPar] = useState<"email" | "appli">("email");
   const [erreur, setErreur] = useState("");
   const [charge, setCharge] = useState(false);
 
@@ -25,9 +26,9 @@ export default function Auth({ mode }: { mode: "connexion" | "inscription" }) {
       if (etape === "code") {
         await api.post("/connexion/code", { code });
       } else {
-        const r = await api.post<{ code_requis: boolean }>(mode === "connexion" ? "/connexion" : "/compte",
+        const r = await api.post<{ code_requis: boolean; par?: "email" | "appli" }>(mode === "connexion" ? "/connexion" : "/compte",
           { email, nom, mot_de_passe: mdp, invitation: sessionStorage.getItem("pf_invitation") });
-        if (r.code_requis) { setEtape("code"); setCharge(false); return; }
+        if (r.code_requis) { setPar(r.par ?? "email"); setEtape("code"); setCharge(false); return; }
       }
       await recharger();
       const invitation = sessionStorage.getItem("pf_invitation");
@@ -56,11 +57,11 @@ export default function Auth({ mode }: { mode: "connexion" | "inscription" }) {
         <form className="auth-form" onSubmit={envoyer}>
           <div>
             <h1>{etape === "code" ? "Code de confirmation" : mode === "connexion" ? "Connexion" : "Créer un compte"}</h1>
-            <p className="muted mt-4">{etape === "code" ? `Un code à 6 chiffres vient d'être envoyé à ${email}.` : "Pour la personne qui fait le planning de l'équipe."}</p>
+            <p className="muted mt-4">{etape === "code" ? (par === "appli" ? "Ouvrez votre appli d'authentification et écrivez le code à 6 chiffres de BDM." : `Un code à 6 chiffres vient d'être envoyé à ${email}.`) : "Pour la personne qui fait le planning de l'équipe."}</p>
           </div>
           {erreur && <Alerte type="danger">{erreur}</Alerte>}
           {etape === "code" ? (
-            <Champ label="Code reçu par e-mail">
+            <Champ label={par === "appli" ? "Code de l'appli" : "Code reçu par e-mail"}>
               <input className="input num" inputMode="numeric" autoFocus value={code} onChange={(e) => setCode(e.target.value)} maxLength={6} />
             </Champ>
           ) : (

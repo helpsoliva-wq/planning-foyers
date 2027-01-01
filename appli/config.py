@@ -27,3 +27,5 @@ TEMPS_MAX = int(os.environ.get("PF_TEMPS_MAX", "150"))     # secondes au plus po
 ESSAIS_MAX = int(os.environ.get("PF_ESSAIS_MAX", "5"))                 # mauvais mots de passe avant le blocage
 BLOCAGE_MINUTES = int(os.environ.get("PF_BLOCAGE_MINUTES", "15"))
 INACTIVITE_MINUTES = int(os.environ.get("PF_INACTIVITE_MINUTES", "480"))   # déconnexion après ce temps sans rien faire
+# La double connexion (code de l'appli d'authentification) obligatoire pour tout le monde : « 1 » en ligne.
+DOUBLE_OBLIGATOIRE = os.environ.get("PF_DOUBLE_OBLIGATOIRE", "0") == "1"

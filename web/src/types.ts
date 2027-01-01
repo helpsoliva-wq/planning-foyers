@@ -90,6 +90,8 @@ export type Moi = {
   email: string;
   nom: string;
   maisons: { id: number; nom: string; questionnaire_etape: number; peut_regler?: boolean }[];
+  double?: boolean;
+  double_obligatoire?: boolean;
 };
 
 export type Faute = {

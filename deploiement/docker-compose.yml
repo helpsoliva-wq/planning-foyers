@@ -1,0 +1,34 @@
+# BDM en ligne : l'appli derrière Caddy (le cadenas HTTPS se fait tout seul).
+# À lancer depuis ce dossier : docker compose up -d --build
+services:
+  bdm:
+    build:
+      context: ..
+      dockerfile: deploiement/Dockerfile
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      PF_COOKIE_SECURISE: "1"
+      PF_DOUBLE_OBLIGATOIRE: "1"
+      PF_BASE: "sqlite:////bdm/donnees/planning.db"
+    volumes:
+      - ./donnees:/bdm/donnees
+    expose:
+      - "8000"
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      BDM_DOMAINE: ${BDM_DOMAINE}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - bdm
+volumes:
+  caddy_data:
+  caddy_config:

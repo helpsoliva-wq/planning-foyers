@@ -192,3 +192,37 @@ def test_deconnexion_automatique(appli, monkeypatch):
     assert c.get("/api/moi").status_code == 401
     monkeypatch.undo()
     assert c.get("/api/moi").status_code == 401                 # la session a bien été détruite
+
+
+def test_double_connexion_par_appli(appli):
+    """Le code de l'appli d'authentification : réglage, connexion en deux temps, un code ne sert qu'une fois."""
+    import time
+    from appli import securite
+    # Vecteur officiel (RFC 6238, SHA-1, secret « 12345678901234567890 ») : à 59 s, le code à 8 chiffres finit par 287082.
+    import base64
+    secret_rfc = base64.b32encode(b"12345678901234567890").decode()
+    assert securite._code_du_pas(secret_rfc, 59 // 30) == "287082"
+    c = nouveau(appli, "totp1@exemple.ch")
+    assert c.get("/api/moi").json()["double"] is False
+    secret = c.post("/api/moi/double/preparer").json()["secret"]
+    assert c.post("/api/moi/double/activer", json={"code": "000000"}).status_code == 400
+    pas = int(time.time() // 30)
+    assert c.post("/api/moi/double/activer", json={"code": securite._code_du_pas(secret, pas - 1)}).status_code == 200
+    assert c.get("/api/moi").json()["double"] is True
+    c.post("/api/deconnexion")
+    r = c.post("/api/connexion", json={"email": "totp1@exemple.ch", "mot_de_passe": MDP}).json()
+    assert r == {"code_requis": True, "par": "appli"}
+    assert c.get("/api/moi").status_code == 401                                   # le mot de passe seul ne suffit plus
+    assert c.post("/api/connexion/code", json={"code": securite._code_du_pas(secret, pas - 1)}).status_code == 400   # déjà servi
+    assert c.post("/api/connexion/code", json={"code": securite._code_du_pas(secret, pas)}).status_code == 200
+    assert c.get("/api/moi").status_code == 200
+    assert c.post("/api/moi/double/retirer", json={"mot_de_passe": "faux"}).status_code == 400
+    assert c.post("/api/moi/double/retirer", json={"mot_de_passe": MDP}).status_code == 200
+
+
+def test_double_connexion_obligatoire(appli, monkeypatch):
+    c = nouveau(appli, "totp2@exemple.ch")
+    monkeypatch.setattr(config, "DOUBLE_OBLIGATOIRE", True)
+    assert c.get("/api/moi").json()["double_obligatoire"] is True
+    assert c.post("/api/maisons", json={"nom": "Essai"}).status_code == 403       # rien d'autre avant le réglage
+    assert c.post("/api/moi/double/preparer").status_code == 200

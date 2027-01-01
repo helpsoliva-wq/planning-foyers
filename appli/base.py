@@ -31,6 +31,11 @@ class Utilisateur(Base):
     nom: Mapped[str] = mapped_column(String(200), default="")
     mot_de_passe: Mapped[str] = mapped_column(String(300))
     administrateur: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Double connexion : le secret de l'appli d'authentification (vide = pas activée), celui en cours de réglage,
+    # et le dernier code utilisé (un code ne sert qu'une fois).
+    double_secret: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    double_attente: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    double_pas: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     cree_le: Mapped[dt.datetime] = mapped_column(DateTime, default=maintenant)
     acces: Mapped[list["Acces"]] = relationship(back_populates="utilisateur", cascade="all, delete-orphan")
 
