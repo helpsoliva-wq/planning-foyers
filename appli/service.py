@@ -6,6 +6,7 @@ Tout passe par le Traducteur (noms ↔ numéros) et par la porte du calcul (anon
 from __future__ import annotations
 
 import calendar
+import contextvars
 import copy
 import datetime as dt
 
@@ -15,7 +16,7 @@ from sqlalchemy.orm import Session
 from . import calcul, config
 from .base import Historique, Maison, Mois, Personne, maintenant
 from .phrases import JOURS, JOURS_COURTS, MOIS, Phrases
-from .traduction import H, Traducteur, a_faire, a_faire_calcule, hm, objectif, reglages, saisie
+from .traduction import H, Traducteur, comptes_postes, minutes_personne, a_faire, a_faire_calcule, hm, objectif, reglages, saisie
 
 
 class ErreurMetier(Exception):
@@ -84,6 +85,15 @@ def controle(t: Traducteur, plan_db: dict) -> tuple[dict, dict]:
     return res, pb
 
 
+def minutes_cases(maison: Maison, plan_db: dict, personne_id: int) -> int:
+    """Minutes des cases d'une personne (sans les crédits), un mois collé compris."""
+    return minutes_personne({"cases": plan_db.get("cases", [])}, personne_id, comptes_postes(maison))
+
+
+# Vrai pendant une demande faite par une personne invitée : elle voit le planning, pas les remarques ni les soldes.
+INVITE: contextvars.ContextVar = contextvars.ContextVar("invite", default=False)
+
+
 def etat(s: Session, maison: Maison, m: Mois) -> dict:
     t = traducteur(s, maison, m)
     ph = Phrases(t)
@@ -112,16 +122,17 @@ def etat(s: Session, maison: Maison, m: Mois) -> dict:
             "id": p.id, "nom": p.nom_complet, "prenom": p.prenom, "statut": p.statut, "taux": p.taux,
             "prevu": prevu, "detail": detail or "rien de prévu",
             "du": o.du, "cible": o.cible, "maximum": o.maximum, "fenetre": list(o.fenetre),
-            "objectif_detail": o.detail, "weekends": c.get("weekends", 0), "jours": c.get("jours", 0),
+            "objectif_detail": [] if INVITE.get() else o.detail, "weekends": c.get("weekends", 0), "jours": c.get("jours", 0),
             "semaines": c.get("minutes_semaine", {}),
             "vacances": sa.get("vacances", []), "absences": sa.get("absences", []), "arrets": sa.get("arrets", []),
-            "requis": sa.get("requis", []), "remarques": p.remarques, "postes": list(p.postes or []),
+            "requis": sa.get("requis", []), "remarques": "" if INVITE.get() else p.remarques, "postes": list(p.postes or []),
             "referent": list(p.referent or []),
         }
         if p.statut == "fixe":
             ligne["ecart"] = prevu - (o.du or 0)
-            ligne["solde"] = solde
-            ligne["solde_fin"] = solde + prevu - (o.du or 0)
+            if not INVITE.get():
+                ligne["solde"] = solde
+                ligne["solde_fin"] = solde + prevu - (o.du or 0)
         else:
             ligne["volume"] = p.volume_mois
             ligne["quota_reste"] = o.quota_reste

@@ -481,6 +481,11 @@ def test_coller_son_planning(client):
     assert lina
     # le samedi, le poste S est « à remplacer » (ligne d'intérim), pas une faute de saisie
     assert any(x["poste"] == postes["S"]["id"] for x in e["manques"])
+    # un mois collé compte ses heures dans le suivi de l'année (avant : 0 heure)
+    suivi = client.get(f"/api/maisons/{mid}/suivi/2027").json()
+    omar = next(x for x in suivi["personnes"] if x["id"] == gens["Omar"]["id"])
+    fev = next(x for x in omar["mois"] if x["mois"] == 2)
+    assert fev["minutes"] and fev["minutes"] > 0
     # coller une deuxième fois ne crée pas de doublon
     r = client.post(f"/api/maisons/{mid}/coller", json={**corps, "essai": False}).json()
     assert len(r["maison"]["personnes"]) == 5 and len(r["maison"]["postes"]) == 2
@@ -769,3 +774,29 @@ def test_rendez_vous_simple(client, maison):
     r = next(x for x in e["rendez_vous"] if x.get("leger") and x["jour"] == c["jour"])
     assert r["sorte"] == "rdv" and c["personne"] in r["accompagnent"] and r["tient"]
     client.delete(f"{base}/rdv?jour={c['jour']}&poste={ab}")
+
+
+def test_personne_partie_n_est_plus_planifiee():
+    """Après la fin de son contrat, une personne est absente pour le moteur et ses jours ne sont pas à faire."""
+    from types import SimpleNamespace
+    from appli.traduction import jours_partis
+    p = SimpleNamespace(fin_contrat="2027-03-15")
+    assert jours_partis(p, 2027, 2) == []
+    assert jours_partis(p, 2027, 3) == list(range(16, 32))
+    assert jours_partis(p, 2027, 4) == list(range(1, 31))
+    assert jours_partis(SimpleNamespace(fin_contrat=None), 2027, 4) == []
+    assert jours_partis(SimpleNamespace(fin_contrat="pas une date"), 2027, 4) == []
+
+
+def test_personne_partie_dans_le_planning(client, maison):
+    mid = maison["id"]
+    gens = client.get(f"/api/maisons/{mid}").json()["personnes"]
+    qui = gens[0]
+    envoi = [dict(g, fin_contrat="2027-09-10") if g["id"] == qui["id"] else g for g in gens]
+    assert client.put(f"/api/maisons/{mid}/personnes", json=envoi).status_code == 200
+    tid = client.post(f"/api/maisons/{mid}/mois/2027/9/generer", json={}).json()["travail"]
+    attendre(client, tid)
+    e = client.get(f"/api/maisons/{mid}/mois/2027/9").json()
+    assert e["mois"]["a_un_plan"]
+    assert not [c for c in e["cases"] if c["personne"] == qui["id"] and c["jour"] > 10]
+    client.put(f"/api/maisons/{mid}/personnes", json=gens)

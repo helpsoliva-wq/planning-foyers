@@ -115,6 +115,22 @@ def test_la_personne_invitee_ne_regle_rien(maison):
         assert r.status_code == 403, f"{methode} {chemin} : {r.status_code}"
 
 
+def test_la_personne_invitee_ne_voit_ni_remarques_ni_soldes(maison):
+    mid, ines, alice = maison["id"], maison["ines"], maison["alice"]
+    gens = alice.get(f"/api/maisons/{mid}").json()["personnes"]
+    envoi = [dict(g, remarques="remarque privee", solde=600) for g in gens]
+    assert alice.put(f"/api/maisons/{mid}/personnes", json=envoi).status_code == 200
+    for chemin in ("", "/mois/2027/3", "/suivi/2027"):
+        assert "remarque privee" in alice.get(f"/api/maisons/{mid}{chemin}").text or chemin == "/suivi/2027"
+        r = ines.get(f"/api/maisons/{mid}{chemin}")
+        assert r.status_code == 200 and "remarque privee" not in r.text, chemin
+    vu = ines.get(f"/api/maisons/{mid}/mois/2027/3").json()
+    assert all("solde" not in l and "solde_fin" not in l and l["remarques"] == "" for l in vu["lignes"])
+    assert all(p["solde"] == 0 for p in ines.get(f"/api/maisons/{mid}").json()["personnes"])
+    assert all(p["solde"] == 0 for p in ines.get(f"/api/maisons/{mid}/suivi/2027").json()["personnes"])
+    assert any(l.get("solde") == 600 for l in alice.get(f"/api/maisons/{mid}/mois/2027/3").json()["lignes"])
+
+
 def test_blocage_apres_cinq_mauvais_mots_de_passe(appli, maison):
     c = nouveau(appli, "carla@exemple.ch")
     c.post("/api/deconnexion")

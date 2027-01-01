@@ -152,6 +152,7 @@ def maison_de(s: Session, u: Utilisateur, maison_id: int, regler: bool = False) 
         raise HTTPException(404, "Maison introuvable.")
     if regler and a.role == "invite":
         raise HTTPException(403, REGLER_REFUSE)
+    service.INVITE.set(a.role == "invite")
     return s.get(Maison, maison_id)
 
 
@@ -289,6 +290,11 @@ def vue_poste(p: Poste) -> dict:
 
 
 def vue_personne(p: Personne) -> dict:
+    if service.INVITE.get():        # une personne invitée fait le planning : ni soldes, ni remarques, ni souhaits
+        return {"id": p.id, "prenom": p.prenom, "nom": p.nom, "statut": p.statut, "taux": p.taux,
+                "volume_mois": p.volume_mois, "postes": p.postes, "referent": p.referent, "solde": 0,
+                "heures_annee": 0, "heures_annee_au": "", "fin_contrat": p.fin_contrat,
+                "jours_impossibles": p.jours_impossibles, "preferences": {}, "remarques": ""}
     return {"id": p.id, "prenom": p.prenom, "nom": p.nom, "statut": p.statut, "taux": p.taux,
             "volume_mois": p.volume_mois, "postes": p.postes, "referent": p.referent, "solde": p.solde,
             "heures_annee": p.heures_annee, "heures_annee_au": p.heures_annee_au, "fin_contrat": p.fin_contrat,
@@ -1260,7 +1266,7 @@ def suivi(mid: int, an: int, u: Utilisateur = Depends(utilisateur), s: Session =
         for mo in range(1, 13):
             x = rows.get(mo)
             sa = (x.saisies or {}).get(str(p.id), {}) if x else {}
-            minutes = sum(c.get("compte", 0) for c in (x.plan or {}).get("cases", []) if c["personne"] == p.id) if x and x.plan else None
+            minutes = service.minutes_cases(m, x.plan, p.id) if x and x.plan else None
             du = None
             if p.statut == "fixe":
                 af = x.a_faire_100 if x and x.a_faire_100 is not None else a_faire_calcule(m, an, mo)
@@ -1268,7 +1274,7 @@ def suivi(mid: int, an: int, u: Utilisateur = Depends(utilisateur), s: Session =
             mois_l.append({"mois": mo, "minutes": minutes, "du": du, "etat": x.etat if x else None,
                            "vacances": len(sa.get("vacances", [])), "absences": len(sa.get("arrets", []) + sa.get("absences", []))})
         ligne = {"id": p.id, "nom": p.nom_complet, "statut": p.statut, "taux": p.taux, "mois": mois_l,
-                 "fin_contrat": p.fin_contrat, "solde": p.solde}
+                 "fin_contrat": p.fin_contrat, "solde": 0 if service.INVITE.get() else p.solde}
         if p.statut == "remplacant":
             base = p.heures_annee if p.heures_annee_au[:4] == str(an) else 0
             depuis = int(p.heures_annee_au[5:7]) if p.heures_annee_au[:4] == str(an) else 0

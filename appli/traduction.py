@@ -104,6 +104,18 @@ def saisie(m: Mois, p: Personne) -> dict:
     return (m.saisies or {}).get(str(p.id), {})
 
 
+def jours_partis(p: Personne, annee: int, mois: int) -> list[int]:
+    """Les jours du mois qui tombent après la fin du contrat de la personne : elle n'est plus là."""
+    if not p.fin_contrat:
+        return []
+    try:
+        f = dt.date.fromisoformat(p.fin_contrat)
+    except ValueError:
+        return []
+    nd = calendar.monthrange(annee, mois)[1]
+    return [d for d in range(1, nd + 1) if dt.date(annee, mois, d) > f]
+
+
 def mois_restants(annee: int, mois: int, fin_contrat: str | None) -> int:
     """Mois qui restent, celui-ci compris, jusqu'au 31 décembre ou jusqu'à la fin du contrat."""
     fin = 12
@@ -161,13 +173,20 @@ def heures_annee_avant(maison: Maison, p: Personne, m: Mois, plans: dict[tuple[i
     for mo in range(depuis + 1, m.mois):
         plan = plans.get((m.annee, mo))
         if plan:
-            total += minutes_personne(plan, p.id)
+            total += minutes_personne(plan, p.id, comptes_postes(maison))
     return total
 
 
-def minutes_personne(plan_db: dict, personne_id: int) -> int:
-    """Minutes planifiées d'une personne dans un plan rangé en identifiants de la base (crédits compris)."""
-    tot = sum(c.get("compte", 0) for c in plan_db.get("cases", []) if c["personne"] == personne_id)
+def comptes_postes(maison: Maison) -> dict:
+    return {po.id: po.compte or 0 for po in maison.postes}
+
+
+def minutes_personne(plan_db: dict, personne_id: int, comptes: dict | None = None) -> int:
+    """Minutes planifiées d'une personne dans un plan rangé en identifiants de la base (crédits compris).
+    Une case sans « compte » (planning collé depuis tipee) vaut les heures de son poste."""
+    comptes = comptes or {}
+    tot = sum(c["compte"] if c.get("compte") is not None else comptes.get(c.get("poste"), 0)
+              for c in plan_db.get("cases", []) if c["personne"] == personne_id)
     return tot + plan_db.get("credits", {}).get(str(personne_id), 0)
 
 
@@ -181,7 +200,7 @@ def ecarts_avant(maison: Maison, m: Mois, p: Personne, plans: dict, saisies_anne
         plan = plans.get((m.annee, mo))
         if not plan:
             continue
-        fait = minutes_personne(plan, p.id)
+        fait = minutes_personne(plan, p.id, comptes_postes(maison))
         if p.statut != "fixe":
             total += fait - p.volume_mois
             continue
@@ -203,7 +222,8 @@ def objectif(maison: Maison, m: Mois, p: Personne, plans: dict | None = None,
     vj = valeur_jour(maison)
     s = saisie(m, p)
     ouvres = set(jours_ouvres(maison, m.annee, m.mois))
-    jours_off = [d for d in set(s.get("vacances", [])) | set(s.get("absences", [])) if d in ouvres]
+    partis = set(jours_partis(p, m.annee, m.mois))
+    jours_off = [d for d in set(s.get("vacances", [])) | set(s.get("absences", [])) | partis if d in ouvres]
     pref = p.preferences or {}
     if p.statut == "fixe":
         af = a_faire(maison, m)
@@ -211,7 +231,9 @@ def objectif(maison: Maison, m: Mois, p: Personne, plans: dict | None = None,
         credit = len(jours_off) * vj * p.taux // 100
         detail = [f"« À faire » d'un 100 % : {hm(af)} × {p.taux} % = {hm(du)}"]
         if jours_off:
-            detail.append(f"{len(jours_off)} jour(s) de vacances ou d'absence comptés faits : "
+            if partis:
+                detail.append(f"Contrat fini le {p.fin_contrat[8:10]}.{p.fin_contrat[5:7]}.{p.fin_contrat[:4]} : les jours d'après ne sont pas à faire")
+            detail.append(f"{len(jours_off)} jour(s) de vacances{', ' if partis else ' ou '}d'absence{' ou après le contrat' if partis else ''} comptés faits : "
                           f"{len(jours_off)} × {hm(vj)} × {p.taux} % = {hm(credit)}")
         econome = r["mode_cout"] == "econome"
         solde = s.get("solde", p.solde) or 0
@@ -418,7 +440,8 @@ class Traducteur:
             o = self.objectifs[p.id]
             s = saisie(m, p)
             pref = p.preferences or {}
-            absents = sorted({int(d) for d in s.get("vacances", []) + s.get("absences", []) + s.get("arrets", [])})
+            absents = sorted({int(d) for d in s.get("vacances", []) + s.get("absences", []) + s.get("arrets", [])}
+                             | set(jours_partis(p, m.annee, m.mois)))
             q: dict = {"id": n, "statut": "fixe" if p.statut == "fixe" else "remplacant",
                        "postes": sorted(self.num_poste[x] for x in p.postes if x in self.num_poste),
                        "absences": absents,
